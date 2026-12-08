@@ -1,0 +1,94 @@
+# Backlog revisado
+- [ ] T01 — Spike CLI e plugin XFCE (primeira tarefa; sem dependências). Registrar versões, campos reais/ausentes, ABI GTK/libxfce4panel e prova de indicadores sempre visíveis; GenMon é opcional. Sem segredos em artefatos.
+  - [ ] T01.1 — Consultar documentação do Codex app-server e registrar versão e suporte Linux observado.
+  - [ ] T01.2 — Verificar `codex app-server --help`, protocolo e método `account/rateLimits/read`; registrar compatibilidade e formato disponível sem presumir campos.
+  - [ ] T01.3 — Com sessão Codex já autenticada, consultar o app-server; investigar separadamente as fontes autorizadas de Claude Code e Gemini CLI. Registrar campos presentes/ausentes, unidades, timestamps e erros.
+  - [ ] T01.4 — Sanitizar qualquer fixture e verificar que não contém credenciais, identificadores privados ou dados de conta.
+  - [ ] T01.5 — Verificar dependências, ABI e versão do GTK3/libxfce4panel disponíveis no ambiente XFCE alvo.
+  - [ ] T01.6 — Provar que o painel consegue exibir indicadores de uso sempre visíveis; avaliar GenMon apenas como comparação opcional.
+  - [ ] T01.7 — Registrar limitações, evidências, versões e decisão de viabilidade para orientar T02–T04.
+- [ ] T02 — Workspace Rust, C/Meson e frontend opcional (T01). Aceite: builds locais e checks passam.
+  - [ ] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
+  - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE.
+  - [ ] T02.3 — Preparar estrutura do frontend Tauri/React/TypeScript como componente opcional.
+  - [ ] T02.4 — Configurar formatadores, linters e comandos de build/teste coerentes com a stack aprovada.
+  - [ ] T02.5 — Documentar comandos locais de build e dependências nativas confirmadas no T01.
+- [ ] T03 — Contratos, IPC v1 e fixtures sanitizadas (T01). Aceite: schema, campos opcionais, versão, erros e limites de mensagens definidos.
+  - [ ] T03.1 — Definir schema versionado para requisições, respostas, erros, ProviderUsage e UsageWindow.
+  - [ ] T03.2 — Especificar métodos `get_snapshot`, `refresh`, `get_settings` e `update_settings`, incluindo validação e opções aceitas.
+  - [ ] T03.3 — Definir framing newline JSON, limite de mensagem, timeout e comportamento para versão/método inválidos.
+  - [ ] T03.4 — Definir regras de null/N/D, timestamps UTC, percentuais e identidade de cotas compartilhadas.
+  - [ ] T03.5 — Criar fixtures sanitizadas cobrindo sucesso, campos ausentes, erro e dados desatualizados.
+- [ ] T04 — Adapter Codex app-server e adapters CLI independentes para Claude/Gemini (T02, T03). Aceite: normalização e falhas isoladas.
+  - [ ] T04.1 — Implementar a interface comum de adapter e registro por provedor/fonte.
+  - [ ] T04.2 — Implementar adapter Codex via app-server conforme evidências de T01, preservando apenas campos reais da resposta.
+  - [ ] T04.3 — Implementar adapter autorizado e independente para Claude Code conforme evidências de T01.
+  - [ ] T04.4 — Implementar adapter autorizado e independente para Gemini CLI conforme evidências de T01.
+  - [ ] T04.5 — Normalizar resultados para o contrato sem inferir cotas, períodos, modelos ou resets ausentes.
+  - [ ] T04.6 — Isolar timeout, saída inválida, falha e ausência de autenticação por provedor; nunca registrar segredos.
+- [ ] T05 — Scheduler, cache e backoff (T04). Aceite: sem sobreposição, último sucesso preservado, estado stale e respeito a rate limits.
+  - [ ] T05.1 — Agendar atualizações configuráveis, com cinco minutos como padrão, sem consultas sobrepostas por fonte.
+  - [ ] T05.2 — Manter último snapshot válido separado do estado/erro da consulta mais recente.
+  - [ ] T05.3 — Implementar backoff com jitter e respeitar indicações de rate limit quando disponíveis.
+  - [ ] T05.4 — Marcar dados antigos e tratar expiração sem assumir renovação automática da cota.
+  - [ ] T05.5 — Cobrir concorrência, cache, backoff e falhas com relógio controlável e fixtures sanitizadas.
+- [ ] T06 — Daemon Rust e CLI de diagnóstico (T03, T05). Aceite: socket privado, instância única, snapshots, refresh e reconexão; sem segredos.
+  - [ ] T06.1 — Criar socket Unix sob `$XDG_RUNTIME_DIR/quotabar/` com diretório 0700 e socket 0600.
+  - [ ] T06.2 — Validar runtime dir e falhar de forma segura quando permissões/caminho não forem válidos.
+  - [ ] T06.3 — Implementar servidor IPC v1 com validação de esquema, limites, timeouts e erros sanitizados.
+  - [ ] T06.4 — Garantir uma instância por usuário e definir inicialização sob demanda/supervisão conforme evidência do spike.
+  - [ ] T06.5 — Expor snapshots e atualização manual usando scheduler/cache compartilhados.
+  - [ ] T06.6 — Implementar CLI de diagnóstico que mostre estado e proveniência sem expor credenciais.
+  - [ ] T06.7 — Verificar reconexão após reinício do daemon e operação contínua sem clientes de UI.
+- [ ] T07 — Plugin XFCE nativo (T02, T06). Aceite: logo, S/D e W, barras e percentuais sempre visíveis, orientação/tamanho, N/D, tooltip, menu e ciclo de vida seguro.
+  - [ ] T07.1 — Registrar o plugin para instalação e inclusão pelo menu de itens do painel XFCE.
+  - [ ] T07.2 — Implementar cliente IPC assíncrono sem bloquear o loop principal GTK.
+  - [ ] T07.3 — Renderizar logo, janelas disponíveis, barras e percentuais, adaptando altura e orientação do painel.
+  - [ ] T07.4 — Exibir N/D e estados de conexão/cache sem converter dados ausentes em zero nem apagar último sucesso.
+  - [ ] T07.5 — Implementar tooltip com janela, usado/restante, reset, fonte e última atualização.
+  - [ ] T07.6 — Implementar menu de contexto para atualizar, abrir propriedades e abrir dashboard opcional.
+  - [ ] T07.7 — Liberar timers, callbacks e conexões ao remover/destruir o plugin; cobrir reconexão a daemon/painel.
+  - [ ] T07.8 — Validar compilação C com warnings e funcionamento em XFCE real, incluindo escalas e orientações suportadas.
+- [ ] T08 — Preferências compartilhadas (T07). Aceite: persistência, ordem, visibilidade, usado/restante, modelos, intervalo e refresh manual.
+  - [ ] T08.1 — Definir schema e defaults para configurações compartilhadas pelo daemon.
+  - [ ] T08.2 — Persistir provedores/janelas visíveis, ordem e modelo selecionado quando houver múltiplas cotas.
+  - [ ] T08.3 — Persistir modo compacto/detalhado, percentual usado/restante e intervalo de atualização.
+  - [ ] T08.4 — Implementar leitura/atualização de configurações por IPC com validação e permissões adequadas.
+  - [ ] T08.5 — Conectar propriedades do plugin às configurações compartilhadas e confirmar persistência após reinício.
+- [ ] T09 — Testes integrados, instalação nativa e smoke test XFCE (T08). Aceite: instalação/remoção reproduzíveis; fechar dashboard não afeta coleta; medições de recursos.
+  - [ ] T09.1 — Cobrir integração entre adapters, scheduler/cache, daemon, IPC e plugin com fixtures/mocks sanitizados.
+  - [ ] T09.2 — Verificar falha isolada por provedor, cache stale, resets, campos ausentes e ausência de coleta duplicada.
+  - [ ] T09.3 — Criar e documentar fluxo reproduzível de instalação e remoção do plugin.
+  - [ ] T09.4 — Executar smoke test em XFCE real: adicionar/remover, orientação, escala, temas e reinício de painel/daemon.
+  - [ ] T09.5 — Verificar que fechar dashboard não interrompe coleta e que o plugin não acessa provedores/token diretamente.
+  - [ ] T09.6 — Medir CPU e memória em uso normal e registrar ambiente e resultados antes de definir metas.
+- [ ] T10 — Dashboard Tauri opcional Rosé Pine (T06, T08). Aceite: cards, filtros, reset, configurações e estados reais; AppImage quando aplicável.
+  - [ ] T10.1 — Implementar conexão IPC e estados de carregamento, desconectado, parcial, erro e cache antigo.
+  - [ ] T10.2 — Implementar cards por provedor/janela com fonte, modelo/plano/conta quando disponíveis e usado/restante.
+  - [ ] T10.3 — Implementar abas CLI, Web e Geral, filtros e representação de cotas compartilhadas sem duplicação.
+  - [ ] T10.4 — Implementar atualização manual e configurações compartilhadas com o plugin.
+  - [ ] T10.5 — Aplicar tema Rosé Pine e validar navegação por teclado e legibilidade.
+  - [ ] T10.6 — Empacotar como AppImage quando aplicável e documentar limitações de distribuição.
+- [ ] T11 — Investigar web separadamente (T09). Aceite: fontes autorizadas e compartilhamento comprovado.
+  - [ ] T11.1 — Investigar documentação e mecanismos oficiais/autorizados de cada fonte web.
+  - [ ] T11.2 — Avaliar escopo de conta, estabilidade, limites, autenticação e permissões; não extrair cookies automaticamente.
+  - [ ] T11.3 — Verificar com evidência se cotas web são independentes ou compartilhadas com CLI.
+  - [ ] T11.4 — Registrar por provedor decisão de viabilidade, campos disponíveis e riscos de manutenção.
+- [ ] T12 — Implementar integrações web viáveis (T11), sem bloquear CLI.
+  - [ ] T12.1 — Selecionar somente fontes aprovadas por evidência e implementar adapters isolados.
+  - [ ] T12.2 — Normalizar dados web sem confundir cotas web, API paga e CLI.
+  - [ ] T12.3 — Deduplicar apenas cotas cujo compartilhamento tenha sido comprovado.
+  - [ ] T12.4 — Cobrir falhas, autenticação expirada, cache e dados ausentes; documentar integrações inviáveis.
+- [ ] T13 — Notificações, autostart, temas, pacotes DEB/AUR e testes em outros desktops.
+  - [ ] T13.1 — Definir e implementar notificações para limiares de uso e reset, com configuração pelo usuário.
+  - [ ] T13.2 — Implementar autostart de sessão e validar ciclo de vida do daemon.
+  - [ ] T13.3 — Implementar temas Moon e Dawn e validar contraste/acessibilidade.
+  - [ ] T13.4 — Criar empacotamento DEB e AUR com instalação/remoção documentadas.
+  - [ ] T13.5 — Avaliar e testar adapters para outros ambientes de desktop sem alterar o core.
+- [ ] T14 — Histórico SQLite, múltiplas contas, novos provedores, adapters Waybar/KDE/GNOME e outros SO.
+  - [ ] T14.1 — Definir modelo, retenção e migrações para histórico local SQLite.
+  - [ ] T14.2 — Implementar histórico sem armazenar credenciais ou dados além do necessário.
+  - [ ] T14.3 — Definir identidade, seleção e isolamento de cache para múltiplas contas.
+  - [ ] T14.4 — Avaliar e adicionar provedores seguindo contrato e regras de autorização existentes.
+  - [ ] T14.5 — Implementar adapters de apresentação Waybar, KDE e GNOME conforme viabilidade.
+  - [ ] T14.6 — Avaliar suporte a Windows/macOS com adapters próprios e registrar limitações por plataforma.
