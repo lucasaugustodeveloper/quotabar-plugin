@@ -8,7 +8,7 @@
   - [ ] T01.6 — Provar que o painel consegue exibir indicadores de uso sempre visíveis; avaliar GenMon apenas como comparação opcional.
   - [x] T01.7 — Registrar limitações, evidências, versões e decisão de viabilidade para orientar T02–T04.
 
-  Evidências e pendências: [docs/T01-SPIKE.md](T01-SPIKE.md). T01.6 permanece aberta até prova visual em XFCE real; T01.7 fica aberta até fechar essa limitação.
+  Evidências e pendências: [docs/evidence/T01-SPIKE.md](evidence/T01-SPIKE.md). T01.6 permanece aberta até prova visual em XFCE real; T01.7 fica aberta até fechar essa limitação.
 - [ ] T02 — Workspace Rust, C/Meson e frontend opcional (T01). Aceite: builds locais e checks passam.
   - [ ] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
   - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE.
