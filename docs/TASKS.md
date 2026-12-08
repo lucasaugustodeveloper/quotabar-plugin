@@ -29,12 +29,12 @@
   - [x] T04.5 — Normalizar resultados para o contrato sem inferir cotas, períodos, modelos ou resets ausentes.
   - [x] T04.6 — Isolar timeout, saída inválida, falha e ausência de autenticação por provedor; nunca registrar segredos.
   Progresso: timeout, saída inválida, falhas genéricas e autenticação ausente do Codex são convertidos em estados/erros sanitizados; mensagens brutas, dados e stderr não são expostos. Testes verificam que a falha de um adapter não impede os demais. Claude e Gemini retornam indisponível sem invocar comandos interativos; T01 não confirmou interface não interativa autorizada.
-- [ ] T05 — Scheduler, cache e backoff (T04). Aceite: sem sobreposição, último sucesso preservado, estado stale e respeito a rate limits.
-  - [ ] T05.1 — Agendar atualizações configuráveis, com cinco minutos como padrão, sem consultas sobrepostas por fonte.
-  - [ ] T05.2 — Manter último snapshot válido separado do estado/erro da consulta mais recente.
-  - [ ] T05.3 — Implementar backoff com jitter e respeitar indicações de rate limit quando disponíveis.
-  - [ ] T05.4 — Marcar dados antigos e tratar expiração sem assumir renovação automática da cota.
-  - [ ] T05.5 — Cobrir concorrência, cache, backoff e falhas com relógio controlável e fixtures sanitizadas.
+- [x] T05 — Scheduler, cache e backoff (T04). Scheduler due-driven em `crates/providers`; o daemon (T06) chama os ticks configurados. Aceite coberto por testes do workspace.
+  - [x] T05.1 — Aplicar intervalo configurável (cinco minutos por padrão) e impedir consultas sobrepostas por provedor/fonte.
+  - [x] T05.2 — Manter o último snapshot validado separado do erro da tentativa mais recente; falha preserva os dados e os marca stale.
+  - [x] T05.3 — Aplicar backoff exponencial com jitter e respeitar o maior prazo entre backoff e dica opcional de rate limit.
+  - [x] T05.4 — Marcar snapshots stale por idade, falha ou reset expirado; consultar após expiração sem alterar a cota até um novo sucesso.
+  - [x] T05.5 — Cobrir concorrência, cache, recuperação, backoff, rate limit, stale e expiração com relógio explícito e adapters simulados.
 - [ ] T06 — Daemon Rust e CLI de diagnóstico (T03, T05). Aceite: socket privado, instância única, snapshots, refresh e reconexão; sem segredos.
   - [ ] T06.1 — Criar socket Unix sob `$XDG_RUNTIME_DIR/quotabar/` com diretório 0700 e socket 0600.
   - [ ] T06.2 — Validar runtime dir e falhar de forma segura quando permissões/caminho não forem válidos.

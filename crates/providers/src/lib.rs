@@ -1,11 +1,17 @@
 //! Provider adapters and conservative normalization of provider data.
 
 use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
     io::{BufRead, BufReader, Read, Write},
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use quotabar_core::contract::{
@@ -21,6 +27,353 @@ pub trait ProviderAdapter: Send + Sync {
     fn provider(&self) -> Provider;
     fn source(&self) -> Source;
     fn collect(&self) -> Result<ProviderUsage, ContractError>;
+
+    /// Collects usage and optional retry timing supplied by the source.
+    fn collect_with_metadata(&self) -> Result<ProviderUsage, CollectionFailure> {
+        self.collect().map_err(|error| CollectionFailure {
+            error,
+            retry_after: None,
+        })
+    }
+}
+
+/// A collection failure with an optional provider supplied minimum retry delay.
+#[derive(Clone, Debug)]
+pub struct CollectionFailure {
+    pub error: ContractError,
+    pub retry_after: Option<Duration>,
+}
+
+/// Scheduler timing policy. Jitter is symmetric around each exponential backoff.
+#[derive(Clone, Copy, Debug)]
+pub struct SchedulerConfig {
+    pub refresh_interval: Duration,
+    pub stale_after: Duration,
+    pub initial_backoff: Duration,
+    pub max_backoff: Duration,
+    /// Fraction between zero and one; 0.25 means ±25%.
+    pub jitter_fraction: f64,
+}
+
+impl Default for SchedulerConfig {
+    fn default() -> Self {
+        Self {
+            refresh_interval: Duration::from_secs(300),
+            stale_after: Duration::from_secs(900),
+            initial_backoff: Duration::from_secs(10),
+            max_backoff: Duration::from_secs(900),
+            jitter_fraction: 0.2,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedProviderSnapshot {
+    /// Last validated success. Failures never replace this value.
+    pub last_success: Option<ProviderUsage>,
+    /// Sanitized error from the most recent failed attempt, if any.
+    pub latest_error: Option<ContractError>,
+    pub last_success_at: Option<Instant>,
+    pub stale: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct AdapterKey {
+    provider: Provider,
+    source: Source,
+}
+
+#[derive(Default)]
+struct CacheEntry {
+    last_success: Option<ProviderUsage>,
+    latest_error: Option<ContractError>,
+    last_success_at: Option<Instant>,
+    next_attempt_at: Option<Instant>,
+    consecutive_failures: u32,
+    in_flight: bool,
+}
+
+/// Due-driven scheduler and last-success cache. Call `refresh_due` on the
+/// configured interval from the daemon's event loop; `now` is explicit so
+/// callers and tests can drive time without sleeping.
+pub struct ProviderScheduler {
+    adapters: Vec<Arc<dyn ProviderAdapter>>,
+    config: SchedulerConfig,
+    entries: Mutex<HashMap<AdapterKey, CacheEntry>>,
+    jitter_state: AtomicU64,
+}
+
+impl ProviderScheduler {
+    #[must_use]
+    pub fn new(adapters: Vec<Arc<dyn ProviderAdapter>>, mut config: SchedulerConfig) -> Self {
+        if config.refresh_interval.is_zero() {
+            config.refresh_interval = Duration::from_secs(300);
+        }
+        if config.stale_after.is_zero() {
+            config.stale_after = config.refresh_interval;
+        }
+        if config.initial_backoff.is_zero() {
+            config.initial_backoff = Duration::from_secs(1);
+        }
+        if config.max_backoff < config.initial_backoff {
+            config.max_backoff = config.initial_backoff;
+        }
+        if !config.jitter_fraction.is_finite() {
+            config.jitter_fraction = 0.0;
+        }
+        config.jitter_fraction = config.jitter_fraction.clamp(0.0, 1.0);
+        let entries = adapters
+            .iter()
+            .map(|adapter| {
+                (
+                    AdapterKey {
+                        provider: adapter.provider(),
+                        source: adapter.source(),
+                    },
+                    CacheEntry::default(),
+                )
+            })
+            .collect();
+        let jitter_seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| {
+                u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+            });
+        Self {
+            adapters,
+            config,
+            entries: Mutex::new(entries),
+            jitter_state: AtomicU64::new(jitter_seed),
+        }
+    }
+
+    /// Collects due adapters concurrently. A source remains marked in flight
+    /// until its collection finishes, so overlapping ticks cannot duplicate it.
+    pub fn refresh_due(&self, now: Instant) {
+        let wall_now = system_utc_timestamp();
+        self.refresh_due_at(now, &wall_now);
+    }
+
+    /// Testable form of `refresh_due` with an explicit wall clock for reset
+    /// expiry checks; timestamps must be UTC RFC 3339 in the contract format.
+    pub fn refresh_due_at(&self, now: Instant, wall_now: &str) {
+        if validate_utc_timestamp(wall_now).is_err() {
+            return;
+        }
+        let due = {
+            let mut entries = self
+                .entries
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            self.adapters
+                .iter()
+                .filter_map(|adapter| {
+                    let key = AdapterKey {
+                        provider: adapter.provider(),
+                        source: adapter.source(),
+                    };
+                    let entry = entries.get_mut(&key)?;
+                    let reset_expired = entry.last_success.as_ref().is_some_and(|usage| {
+                        usage.windows.iter().any(|window| {
+                            window
+                                .resets_at
+                                .as_deref()
+                                .is_some_and(|reset| reset <= wall_now)
+                        })
+                    });
+                    let due = if let Some(retry_at) = entry.next_attempt_at {
+                        now >= retry_at
+                    } else {
+                        reset_expired
+                            || entry
+                                .last_success_at
+                                .is_none_or(|last| now >= last + self.config.refresh_interval)
+                    };
+                    if entry.in_flight || !due {
+                        return None;
+                    }
+                    entry.in_flight = true;
+                    Some((key, Arc::clone(adapter)))
+                })
+                .collect::<Vec<_>>()
+        };
+
+        thread::scope(|scope| {
+            let jobs = due
+                .into_iter()
+                .map(|(key, adapter)| (key, scope.spawn(move || adapter.collect_with_metadata())))
+                .collect::<Vec<_>>();
+            for (key, job) in jobs {
+                let result = job.join().unwrap_or_else(|_| {
+                    Err(CollectionFailure {
+                        error: ContractError::new("unavailable", "Provider collection failed"),
+                        retry_after: None,
+                    })
+                });
+                self.finish_attempt(key, now, result);
+            }
+        });
+    }
+
+    #[must_use]
+    pub fn snapshot(
+        &self,
+        provider: Provider,
+        source: Source,
+        now: Instant,
+    ) -> Option<CachedProviderSnapshot> {
+        self.snapshot_at(provider, source, now, &system_utc_timestamp())
+    }
+
+    #[must_use]
+    pub fn snapshot_at(
+        &self,
+        provider: Provider,
+        source: Source,
+        now: Instant,
+        wall_now: &str,
+    ) -> Option<CachedProviderSnapshot> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let entry = entries.get(&AdapterKey { provider, source })?;
+        let reset_expired = entry.last_success.as_ref().is_some_and(|usage| {
+            usage.windows.iter().any(|window| {
+                window
+                    .resets_at
+                    .as_deref()
+                    .is_some_and(|reset| reset <= wall_now)
+            })
+        });
+        Some(CachedProviderSnapshot {
+            last_success: entry.last_success.clone(),
+            latest_error: entry.latest_error.clone(),
+            last_success_at: entry.last_success_at,
+            stale: entry.latest_error.is_some()
+                || reset_expired
+                || entry.last_success_at.is_some_and(|last| {
+                    now.saturating_duration_since(last) >= self.config.stale_after
+                }),
+        })
+    }
+
+    #[must_use]
+    pub fn next_attempt_at(&self, provider: Provider, source: Source) -> Option<Instant> {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&AdapterKey { provider, source })
+            .and_then(|entry| entry.next_attempt_at)
+    }
+
+    fn finish_attempt(
+        &self,
+        key: AdapterKey,
+        now: Instant,
+        result: Result<ProviderUsage, CollectionFailure>,
+    ) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(entry) = entries.get_mut(&key) else {
+            return;
+        };
+        entry.in_flight = false;
+        match result {
+            Ok(usage)
+                if usage.validate().is_ok()
+                    && usage.provider == key.provider
+                    && usage.source == key.source =>
+            {
+                entry.last_success = Some(usage);
+                entry.last_success_at = Some(now);
+                entry.latest_error = None;
+                entry.consecutive_failures = 0;
+                entry.next_attempt_at = None;
+            }
+            Ok(_) => {
+                self.record_failure(
+                    key,
+                    entry,
+                    now,
+                    CollectionFailure {
+                        error: ContractError::new("invalid_data", "Provider returned invalid data"),
+                        retry_after: None,
+                    },
+                );
+            }
+            Err(failure) => self.record_failure(key, entry, now, failure),
+        }
+    }
+
+    fn record_failure(
+        &self,
+        key: AdapterKey,
+        entry: &mut CacheEntry,
+        now: Instant,
+        failure: CollectionFailure,
+    ) {
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        entry.latest_error = Some(sanitize_collection_error(&failure.error));
+        let exponent = entry.consecutive_failures.saturating_sub(1).min(31);
+        let multiplier = 1_u32 << exponent;
+        let base = self
+            .config
+            .initial_backoff
+            .saturating_mul(multiplier)
+            .min(self.config.max_backoff);
+        let jittered = self.apply_jitter(base, entry.consecutive_failures, key);
+        let delay = failure
+            .retry_after
+            .map_or(jittered, |hint| hint.max(jittered));
+        entry.next_attempt_at = Some(now + delay);
+    }
+
+    fn apply_jitter(&self, base: Duration, attempt: u32, key: AdapterKey) -> Duration {
+        if self.config.jitter_fraction == 0.0 || base.is_zero() {
+            return base;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut hasher);
+        let mut value = self
+            .jitter_state
+            .fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)
+            ^ hasher.finish()
+            ^ u64::from(attempt).wrapping_mul(0xD1B5_4A32_D192_ED03);
+        value ^= value >> 12;
+        value ^= value << 25;
+        value ^= value >> 27;
+        let unit =
+            (value.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / ((1_u64 << 53) as f64);
+        let delta = (unit * 2.0 - 1.0) * self.config.jitter_fraction;
+        let seconds = base.as_secs_f64() * (1.0 + delta).max(0.0);
+        Duration::from_secs_f64(seconds)
+    }
+}
+
+fn system_utc_timestamp() -> String {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
+        .and_then(|seconds| unix_seconds_to_rfc3339(seconds).ok())
+        .unwrap_or_else(|| "0000-01-01T00:00:00Z".to_owned())
+}
+
+fn sanitize_collection_error(error: &ContractError) -> ContractError {
+    let (code, message) = match error.code.as_str() {
+        "timeout" => ("timeout", "Provider request timed out"),
+        "invalid_response" | "invalid_data" => ("invalid_data", "Provider returned invalid data"),
+        "authentication_required" => (
+            "authentication_required",
+            "Provider authentication is required",
+        ),
+        "rate_limited" => ("rate_limited", "Provider rate limit reached"),
+        _ => ("unavailable", "Provider could not be queried"),
+    };
+    ContractError::new(code, message)
 }
 
 /// Runs every registered adapter independently and returns one result per adapter.
