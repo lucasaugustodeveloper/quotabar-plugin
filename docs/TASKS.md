@@ -53,12 +53,13 @@
   - [x] T07.7 — Liberar timers, callbacks e conexões ao remover/destruir o plugin; cobrir reconexão ao daemon. Testes verificam cancelamento, recuperação após retorno do daemon e liberação do callback GTK.
   - [x] T07.8 — Validar compilação C com warnings e funcionamento em XFCE real, incluindo escalas e orientações suportadas. Build e testes Meson (ABI e modelo) passam; inspeção visual em XFCE 4.20.8 confirmou horizontal a 26/48 px, vertical a 48 px e horizontal a 48 px com `GDK_SCALE=2`.
   Progresso: fixture sintética mostra Codex S/W, Claude D e Gemini M com barras/percentuais e N/D. A validação visual encontrou e corrigiu o registro do módulo ausente, itens de menu sem `show`, ausência de área de evento para hover e corte das janelas no painel compacto. Tooltip agregado, menu e remoção/reinício do item também foram confirmados em configuração isolada; o painel real permaneceu intacto.
-- [ ] T08 — Preferências compartilhadas (T07). Aceite: persistência, ordem, visibilidade, usado/restante, modelos, intervalo e refresh manual.
-  - [ ] T08.1 — Definir schema e defaults para configurações compartilhadas pelo daemon.
-  - [ ] T08.2 — Persistir provedores/janelas visíveis, ordem e modelo selecionado quando houver múltiplas cotas.
-  - [ ] T08.3 — Persistir modo compacto/detalhado, percentual usado/restante e intervalo de atualização.
-  - [ ] T08.4 — Implementar leitura/atualização de configurações por IPC com validação e permissões adequadas.
-  - [ ] T08.5 — Conectar propriedades do plugin às configurações compartilhadas e confirmar persistência após reinício.
+- [x] T08 — Preferências compartilhadas (T07). Aceite coberto por testes do workspace Rust e Meson.
+  - [x] T08.1 — Definir schema e defaults para configurações compartilhadas pelo daemon.
+  - [x] T08.2 — Persistir provedores/janelas visíveis, ordem e modelo selecionado quando houver múltiplas cotas.
+  - [x] T08.3 — Persistir modo compacto/detalhado, percentual usado/restante e intervalo de atualização.
+  - [x] T08.4 — Implementar leitura/atualização de configurações por IPC com validação e permissões adequadas.
+  - [x] T08.5 — Conectar propriedades do plugin às configurações compartilhadas e confirmar persistência após reinício.
+  Progresso: defaults e validação estrita no contrato v1; daemon persiste atomicamente em `$XDG_CONFIG_HOME/quotabar/settings.json` (fallback `~/.config/quotabar/settings.json`), com diretório 0700 e arquivo 0600. O plugin edita ordem/visibilidade de provedores e janelas, seleção entre modelos observados, modo compacto, usado/restante e intervalo; o scheduler aplica o intervalo salvo. Testes cobrem recarga após reinício, patch inválido, diretório inseguro, modelo IPC e apresentação de restante.
 - [ ] T09 — Testes integrados, instalação nativa e smoke test XFCE (T08). Aceite: instalação/remoção reproduzíveis; fechar dashboard não afeta coleta; medições de recursos.
   - [ ] T09.1 — Cobrir integração entre adapters, scheduler/cache, daemon, IPC e plugin com fixtures/mocks sanitizados.
   - [ ] T09.2 — Verificar falha isolada por provedor, cache stale, resets, campos ausentes e ausência de coleta duplicada.

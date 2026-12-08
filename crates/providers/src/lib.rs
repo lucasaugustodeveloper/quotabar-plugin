@@ -26,9 +26,19 @@ const APP_SERVER_MAX_LINE_BYTES: usize = 65_536;
 pub trait ProviderAdapter: Send + Sync {
     fn provider(&self) -> Provider;
     fn source(&self) -> Source;
+
+    /// Collects and normalizes one provider/source usage snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sanitized provider error when collection or normalization fails.
     fn collect(&self) -> Result<ProviderUsage, ContractError>;
 
     /// Collects usage and optional retry timing supplied by the source.
+    ///
+    /// # Errors
+    ///
+    /// Returns a collection failure, including an optional minimum retry delay.
     fn collect_with_metadata(&self) -> Result<ProviderUsage, CollectionFailure> {
         self.collect().map_err(|error| CollectionFailure {
             error,
@@ -58,10 +68,10 @@ pub struct SchedulerConfig {
 impl Default for SchedulerConfig {
     fn default() -> Self {
         Self {
-            refresh_interval: Duration::from_secs(300),
-            stale_after: Duration::from_secs(900),
+            refresh_interval: Duration::from_mins(5),
+            stale_after: Duration::from_mins(15),
             initial_backoff: Duration::from_secs(10),
-            max_backoff: Duration::from_secs(900),
+            max_backoff: Duration::from_mins(15),
             jitter_fraction: 0.2,
         }
     }
@@ -99,6 +109,7 @@ struct CacheEntry {
 pub struct ProviderScheduler {
     adapters: Vec<Arc<dyn ProviderAdapter>>,
     config: SchedulerConfig,
+    refresh_interval_seconds: AtomicU64,
     entries: Mutex<HashMap<AdapterKey, CacheEntry>>,
     jitter_state: AtomicU64,
 }
@@ -107,7 +118,7 @@ impl ProviderScheduler {
     #[must_use]
     pub fn new(adapters: Vec<Arc<dyn ProviderAdapter>>, mut config: SchedulerConfig) -> Self {
         if config.refresh_interval.is_zero() {
-            config.refresh_interval = Duration::from_secs(300);
+            config.refresh_interval = Duration::from_mins(5);
         }
         if config.stale_after.is_zero() {
             config.stale_after = config.refresh_interval;
@@ -142,9 +153,16 @@ impl ProviderScheduler {
         Self {
             adapters,
             config,
+            refresh_interval_seconds: AtomicU64::new(config.refresh_interval.as_secs().max(1)),
             entries: Mutex::new(entries),
             jitter_state: AtomicU64::new(jitter_seed),
         }
+    }
+
+    /// Changes the periodic due interval without rebuilding adapters or cache.
+    pub fn set_refresh_interval(&self, refresh_interval: Duration) {
+        self.refresh_interval_seconds
+            .store(refresh_interval.as_secs().max(1), Ordering::Relaxed);
     }
 
     /// Collects due adapters concurrently. A source remains marked in flight
@@ -180,7 +198,7 @@ impl ProviderScheduler {
             let mut entries = self
                 .entries
                 .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.adapters
                 .iter()
                 .filter_map(|adapter| {
@@ -202,9 +220,12 @@ impl ProviderScheduler {
                     } else {
                         force
                             || reset_expired
-                            || entry
-                                .last_success_at
-                                .is_none_or(|last| now >= last + self.config.refresh_interval)
+                            || entry.last_success_at.is_none_or(|last| {
+                                now >= last
+                                    + Duration::from_secs(
+                                        self.refresh_interval_seconds.load(Ordering::Relaxed),
+                                    )
+                            })
                     };
                     if entry.in_flight || !due {
                         return None;
@@ -253,7 +274,7 @@ impl ProviderScheduler {
         let entries = self
             .entries
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&AdapterKey { provider, source })?;
         let reset_expired = entry.last_success.as_ref().is_some_and(|usage| {
             usage.windows.iter().any(|window| {
@@ -279,7 +300,7 @@ impl ProviderScheduler {
     pub fn next_attempt_at(&self, provider: Provider, source: Source) -> Option<Instant> {
         self.entries
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&AdapterKey { provider, source })
             .and_then(|entry| entry.next_attempt_at)
     }
@@ -293,7 +314,7 @@ impl ProviderScheduler {
         let mut entries = self
             .entries
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(entry) = entries.get_mut(&key) else {
             return;
         };
@@ -315,13 +336,13 @@ impl ProviderScheduler {
                     key,
                     entry,
                     now,
-                    CollectionFailure {
+                    &CollectionFailure {
                         error: ContractError::new("invalid_data", "Provider returned invalid data"),
                         retry_after: None,
                     },
                 );
             }
-            Err(failure) => self.record_failure(key, entry, now, failure),
+            Err(failure) => self.record_failure(key, entry, now, &failure),
         }
     }
 
@@ -330,7 +351,7 @@ impl ProviderScheduler {
         key: AdapterKey,
         entry: &mut CacheEntry,
         now: Instant,
-        failure: CollectionFailure,
+        failure: &CollectionFailure,
     ) {
         entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
         entry.latest_error = Some(sanitize_collection_error(&failure.error));
@@ -362,8 +383,11 @@ impl ProviderScheduler {
         value ^= value >> 12;
         value ^= value << 25;
         value ^= value >> 27;
-        let unit =
-            (value.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) as f64 / ((1_u64 << 53) as f64);
+        let mantissa = value.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11;
+        let high = u32::try_from(mantissa >> 21).expect("the high 32 bits fit in u32");
+        let low =
+            u32::try_from(mantissa & ((1_u64 << 21) - 1)).expect("the low 21 bits fit in u32");
+        let unit = f64::from(high) / 4_294_967_296.0 + f64::from(low) / 9_007_199_254_740_992.0;
         let delta = (unit * 2.0 - 1.0) * self.config.jitter_fraction;
         let seconds = base.as_secs_f64() * (1.0 + delta).max(0.0);
         Duration::from_secs_f64(seconds)
@@ -418,7 +442,7 @@ impl AdapterRegistry {
             .iter()
             .map(|adapter| match adapter.collect() {
                 Ok(usage) => usage,
-                Err(error) => failure_usage(adapter.provider(), adapter.source(), error),
+                Err(error) => failure_usage(adapter.provider(), adapter.source(), &error),
             })
             .collect()
     }
@@ -521,6 +545,10 @@ impl ProviderAdapter for GeminiCliAdapter {
 
 /// Normalize the JSON-RPC result or a direct app-server result from T01.
 /// Only fields present in the provider response are retained; account identifiers are discarded.
+///
+/// # Errors
+///
+/// Returns a sanitized contract error when the timestamp or provider response is invalid.
 pub fn normalize_codex_response(
     response: &Value,
     observed_at: &str,
@@ -530,7 +558,7 @@ pub fn normalize_codex_response(
     let limits = result
         .get("rateLimits")
         .and_then(Value::as_object)
-        .ok_or_else(|| invalid_provider_data())?;
+        .ok_or_else(invalid_provider_data)?;
 
     let plan = limits
         .get("planType")
@@ -652,11 +680,7 @@ fn read_codex_rate_limits(executable: &str) -> Result<Value, ContractError> {
                         break;
                     }
                 }
-                Ok(_) => {
-                    let _ = sender.send(Err("invalid_response"));
-                    break;
-                }
-                Err(_) => {
+                Ok(_) | Err(_) => {
                     let _ = sender.send(Err("invalid_response"));
                     break;
                 }
@@ -767,7 +791,7 @@ fn unsupported_cli_usage(provider: Provider, message: &str) -> ProviderUsage {
     }
 }
 
-fn failure_usage(provider: Provider, source: Source, error: ContractError) -> ProviderUsage {
+fn failure_usage(provider: Provider, source: Source, error: &ContractError) -> ProviderUsage {
     let code = match error.code.as_str() {
         "timeout" => "timeout",
         "invalid_response" => "invalid_response",
@@ -873,7 +897,7 @@ mod failure_tests {
 
         assert_eq!(error.code, "timeout");
         assert_eq!(error.message, "Codex app-server request timed out");
-        let usage = failure_usage(Provider::Codex, Source::Cli, error);
+        let usage = failure_usage(Provider::Codex, Source::Cli, &error);
         assert_eq!(usage.status, ProviderStatus::Error);
         assert_eq!(usage.error.unwrap().code, "timeout");
     }
@@ -888,7 +912,7 @@ mod failure_tests {
 
             assert_eq!(error.code, "invalid_response");
             assert!(!error.message.contains("not-json"));
-            let usage = failure_usage(Provider::Codex, Source::Cli, error);
+            let usage = failure_usage(Provider::Codex, Source::Cli, &error);
             assert_eq!(usage.status, ProviderStatus::Error);
             assert_eq!(usage.error.unwrap().code, "invalid_response");
         }
@@ -910,7 +934,7 @@ mod failure_tests {
             .unwrap();
 
         let error = read_response(&receiver, 2, Duration::from_secs(1)).unwrap_err();
-        let usage = failure_usage(Provider::Codex, Source::Cli, error);
+        let usage = failure_usage(Provider::Codex, Source::Cli, &error);
 
         assert_eq!(usage.status, ProviderStatus::AuthenticationRequired);
         let error = usage.error.unwrap();

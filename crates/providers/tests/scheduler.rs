@@ -99,8 +99,8 @@ fn failure(code: &str, retry_after: Option<Duration>) -> CollectionFailure {
 
 fn test_config() -> SchedulerConfig {
     SchedulerConfig {
-        refresh_interval: Duration::from_secs(300),
-        stale_after: Duration::from_secs(600),
+        refresh_interval: Duration::from_mins(5),
+        stale_after: Duration::from_mins(10),
         initial_backoff: Duration::from_secs(10),
         max_backoff: Duration::from_secs(80),
         jitter_fraction: 0.0,
@@ -126,12 +126,12 @@ fn defaults_to_five_minutes_and_keeps_last_success_separate_from_latest_failure(
 
     assert_eq!(
         SchedulerConfig::default().refresh_interval,
-        Duration::from_secs(300)
+        Duration::from_mins(5)
     );
     scheduler.refresh_due(now);
-    scheduler.refresh_due(now + Duration::from_secs(300));
+    scheduler.refresh_due(now + Duration::from_mins(5));
 
-    let cached = scheduler.snapshot(Provider::Codex, Source::Cli, now + Duration::from_secs(300));
+    let cached = scheduler.snapshot(Provider::Codex, Source::Cli, now + Duration::from_mins(5));
     let cached = cached.expect("cache entry");
     assert_eq!(
         cached.last_success.unwrap().windows[0].used_percent,
@@ -150,6 +150,21 @@ fn defaults_to_five_minutes_and_keeps_last_success_separate_from_latest_failure(
     assert_eq!(recovered.latest_error, None);
     assert!(!recovered.stale);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn updated_refresh_interval_changes_when_periodic_collection_becomes_due() {
+    let now = Instant::now();
+    let adapter = Arc::new(FakeAdapter::new([Ok(usage(32.0)), Ok(usage(35.0))]));
+    let calls = adapter.calls.clone();
+    let scheduler = ProviderScheduler::new(vec![adapter], test_config());
+
+    scheduler.refresh_due(now);
+    scheduler.set_refresh_interval(Duration::from_mins(1));
+    scheduler.refresh_due(now + Duration::from_secs(59));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    scheduler.refresh_due(now + Duration::from_mins(1));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -211,7 +226,7 @@ fn failures_back_off_with_jitter_and_rate_limit_hint_sets_a_minimum_retry_delay(
     let next = scheduler
         .next_attempt_at(Provider::Codex, Source::Cli)
         .unwrap();
-    assert!(next >= now + Duration::from_secs(60));
+    assert!(next >= now + Duration::from_mins(1));
     assert!(next <= now + Duration::from_secs(70));
 }
 
@@ -226,15 +241,15 @@ fn stale_data_is_marked_and_expired_reset_does_not_mutate_cached_quota() {
     ]));
     let calls = adapter.calls.clone();
     let mut config = test_config();
-    config.refresh_interval = Duration::from_secs(1_800);
+    config.refresh_interval = Duration::from_mins(30);
     let scheduler = ProviderScheduler::new(vec![adapter.clone()], config);
 
     scheduler.refresh_due_at(now, "2026-12-08T12:00:00Z");
-    scheduler.refresh_due_at(now + Duration::from_secs(300), "2026-12-08T12:06:00Z");
+    scheduler.refresh_due_at(now + Duration::from_mins(5), "2026-12-08T12:06:00Z");
     let stale = scheduler.snapshot_at(
         Provider::Codex,
         Source::Cli,
-        now + Duration::from_secs(300),
+        now + Duration::from_mins(5),
         "2026-12-08T12:06:00Z",
     );
     let stale = stale.expect("stale cache entry");

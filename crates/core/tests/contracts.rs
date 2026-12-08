@@ -1,5 +1,6 @@
 use quotabar_core::contract::{
-    IpcRequest, IpcResponse, ProviderUsage, SnapshotResult, UsageWindow,
+    IpcRequest, IpcResponse, Provider, ProviderModelSetting, ProviderUsage, ProviderWindowSetting,
+    Settings, SnapshotResult, UsageWindow,
 };
 use serde_json::json;
 
@@ -66,6 +67,74 @@ fn accepts_only_documented_settings_options_and_ranges() {
     }))
     .unwrap();
     assert_eq!(unknown.validate().unwrap_err().code, "invalid_request");
+}
+
+#[test]
+fn settings_defaults_cover_order_visibility_display_and_refresh() {
+    let settings = Settings::default();
+    assert_eq!(
+        settings.provider_order,
+        vec![Provider::Codex, Provider::Claude, Provider::Gemini]
+    );
+    assert_eq!(settings.visible_providers, settings.provider_order);
+    assert!(settings.visible_windows.is_empty());
+    assert!(settings.selected_models.is_empty());
+    assert!(!settings.compact);
+    assert!(!settings.show_remaining);
+    assert_eq!(settings.refresh_interval_seconds, 300);
+    assert!(settings.validate().is_ok());
+}
+
+#[test]
+fn settings_patch_validates_order_windows_and_selected_models() {
+    for params in [
+        json!({"providerOrder": ["gemini", "codex", "claude"]}),
+        json!({"visibleWindows": [{"provider": "codex", "windowId": "weekly", "visible": false}]}),
+        json!({"selectedModels": [{"provider": "codex", "model": "gpt-5-codex"}]}),
+    ] {
+        let request: IpcRequest = serde_json::from_value(json!({
+            "version": 1, "id": "settings", "method": "update_settings", "params": params
+        }))
+        .unwrap();
+        assert!(request.validate().is_ok(), "{params}");
+    }
+
+    for params in [
+        json!({"providerOrder": ["codex", "codex", "gemini"]}),
+        json!({"visibleWindows": [{"provider": "unknown", "windowId": "weekly", "visible": true}]}),
+        json!({"visibleWindows": [{"provider": "codex", "windowId": "weekly", "visible": true}, {"provider": "codex", "windowId": "weekly", "visible": false}]}),
+        json!({"selectedModels": [{"provider": "codex", "model": ""}]}),
+        json!({"selectedModels": [{"provider": "codex", "model": "gpt-5"}, {"provider": "codex", "model": "gpt-5-mini"}]}),
+    ] {
+        let request: IpcRequest = serde_json::from_value(json!({
+            "version": 1, "id": "settings", "method": "update_settings", "params": params
+        }))
+        .unwrap();
+        assert_eq!(
+            request.validate().unwrap_err().code,
+            "invalid_request",
+            "{params}"
+        );
+    }
+
+    let invalid_settings = Settings {
+        provider_order: vec![Provider::Codex, Provider::Codex, Provider::Gemini],
+        visible_providers: vec![Provider::Codex],
+        visible_windows: vec![ProviderWindowSetting {
+            provider: Provider::Codex,
+            window_id: "weekly".into(),
+            visible: false,
+        }],
+        selected_models: vec![ProviderModelSetting {
+            provider: Provider::Codex,
+            model: "gpt-5-codex".into(),
+        }],
+        ..Settings::default()
+    };
+    assert_eq!(
+        invalid_settings.validate().unwrap_err().code,
+        "invalid_data"
+    );
 }
 
 #[test]

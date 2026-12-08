@@ -149,6 +149,29 @@ test_panel_projection_maps_periods_and_usage_colors (void)
 }
 
 static void
+test_panel_projection_can_show_remaining_without_changing_usage_color (void)
+{
+  gchar *json = read_fixture ("snapshot-success.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  const QuotaUsageWindow *window;
+  QuotaPanelWindowDisplay display;
+
+  g_assert_no_error (error);
+  provider = quota_usage_snapshot_get_provider (snapshot, "codex");
+  window = quota_provider_usage_get_window (provider, 0);
+  quota_panel_window_display_init_for_mode (&display, window, TRUE);
+  g_assert_true (display.show_bar);
+  g_assert_cmpstr (display.percent_text, ==, "58%");
+  g_assert_cmpfloat (display.fraction, ==, 0.58);
+  g_assert_cmpstr (display.usage_class, ==, "usage-low");
+  quota_panel_window_display_clear (&display);
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
 test_panel_tooltip_contains_provenance_usage_and_reset (void)
 {
   gchar *json = read_fixture ("snapshot-stale.json");
@@ -206,6 +229,14 @@ typedef struct
   GMainLoop *loop;
   gboolean called;
   gboolean success;
+  gchar *settings_json;
+} SettingsResult;
+
+typedef struct
+{
+  GMainLoop *loop;
+  gboolean called;
+  gboolean success;
 } IpcResult;
 
 static gpointer
@@ -253,6 +284,54 @@ serve_one_snapshot (gpointer user_data)
   return NULL;
 }
 
+static gpointer
+serve_one_settings (gpointer user_data)
+{
+  MockDaemon *daemon = user_data;
+  GError *error = NULL;
+  GSocketConnection *connection = g_socket_listener_accept (daemon->listener, NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (connection);
+  if (connection != NULL)
+    {
+      GDataInputStream *input = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection)));
+      gchar *line = g_data_input_stream_read_line (input, NULL, NULL, &error);
+      JsonParser *parser = json_parser_new ();
+      gchar *request_id = NULL;
+      gchar *response;
+      gsize written = 0;
+      g_assert_no_error (error);
+      g_assert_nonnull (line);
+      if (line != NULL && json_parser_load_from_data (parser, line, -1, NULL) &&
+          JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+        {
+          JsonObject *request = json_node_get_object (json_parser_get_root (parser));
+          JsonNode *id = json_object_get_member (request, "id");
+          JsonNode *method = json_object_get_member (request, "method");
+          JsonNode *params = json_object_get_member (request, "params");
+          g_assert_cmpstr (json_node_get_string (method), ==, "update_settings");
+          g_assert_true (JSON_NODE_HOLDS_OBJECT (params));
+          g_assert_true (json_object_get_boolean_member (json_node_get_object (params), "compact"));
+          if (id != NULL && JSON_NODE_HOLDS_VALUE (id))
+            request_id = g_strdup (json_node_get_string (id));
+        }
+      response = g_strdup_printf (
+        "{\"version\":1,\"id\":\"%s\",\"result\":{\"compact\":true,\"showRemaining\":false,\"visibleProviders\":[\"codex\"],\"providerOrder\":[\"codex\",\"claude\",\"gemini\"],\"visibleWindows\":[],\"selectedModels\":[],\"refreshIntervalSeconds\":300}}\n",
+        request_id == NULL ? "invalid" : request_id);
+      g_assert_nonnull (request_id);
+      g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
+                                 response, strlen (response), &written, NULL, &error);
+      g_assert_no_error (error);
+      g_free (request_id);
+      g_free (response);
+      g_clear_pointer (&line, g_free);
+      g_object_unref (parser);
+      g_object_unref (input);
+      g_object_unref (connection);
+    }
+  return NULL;
+}
+
 static void
 ipc_snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
                        const GError *error, gpointer user_data)
@@ -263,6 +342,20 @@ ipc_snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
   result->success = error == NULL && snapshot != NULL &&
                     quota_usage_snapshot_get_provider_count (snapshot) == 1;
   quota_usage_snapshot_free (snapshot);
+  g_main_loop_quit (result->loop);
+}
+
+static void
+ipc_settings_received (QuotaIpcClient *client, const gchar *settings_json,
+                       const GError *error, gpointer user_data)
+{
+  SettingsResult *result = user_data;
+  (void) client;
+  result->called = TRUE;
+  result->success = error == NULL && settings_json != NULL &&
+                    strstr (settings_json, "\"compact\":true") != NULL &&
+                    strstr (settings_json, "\"refreshIntervalSeconds\":300") != NULL;
+  result->settings_json = g_strdup (settings_json);
   g_main_loop_quit (result->loop);
 }
 
@@ -314,6 +407,46 @@ test_ipc_snapshot_is_async_and_decoded (void)
   g_object_unref (listener);
   g_remove (socket_path);
   g_rmdir (directory);
+  g_free (socket_path);
+  g_free (directory);
+}
+
+static void
+test_ipc_settings_patch_is_async_and_decoded (void)
+{
+  GError *error = NULL;
+  gchar *directory = g_dir_make_tmp ("quotabar-t08-settings-XXXXXX", &error);
+  gchar *socket_path = g_build_filename (directory, "daemon.sock", NULL);
+  GSocketListener *listener = g_socket_listener_new ();
+  GSocketAddress *address = g_unix_socket_address_new (socket_path);
+  MockDaemon daemon = { listener };
+  GThread *server;
+  QuotaIpcClient *client;
+  SettingsResult result = { g_main_loop_new (NULL, FALSE), FALSE, FALSE, NULL };
+
+  g_assert_no_error (error);
+  g_assert_true (g_socket_listener_add_address (listener, address, G_SOCKET_TYPE_STREAM,
+                                                G_SOCKET_PROTOCOL_DEFAULT, NULL, NULL, &error));
+  g_assert_no_error (error);
+  server = g_thread_new ("quotabar-settings-daemon", serve_one_settings, &daemon);
+  client = quota_ipc_client_new_for_socket (socket_path);
+  quota_ipc_client_update_settings (client, "{\"compact\":true}", ipc_settings_received, &result);
+  g_assert_false (result.called);
+  g_main_loop_run (result.loop);
+  g_assert_true (result.called);
+  g_assert_true (result.success);
+  g_assert_nonnull (strstr (result.settings_json, "\"visibleWindows\":[]"));
+
+  g_thread_join (server);
+  quota_ipc_client_cancel (client);
+  g_object_unref (client);
+  g_main_loop_unref (result.loop);
+  g_socket_listener_close (listener);
+  g_object_unref (address);
+  g_object_unref (listener);
+  g_remove (socket_path);
+  g_rmdir (directory);
+  g_free (result.settings_json);
   g_free (socket_path);
   g_free (directory);
 }
@@ -397,9 +530,11 @@ main (int argc, char **argv)
   g_test_add_func ("/quotabar/panel/model/rejects-invalid-percent", test_invalid_percent_is_rejected);
   g_test_add_func ("/quotabar/panel/presentation/missing-is-not-zero", test_panel_projection_never_draws_missing_usage_as_zero);
   g_test_add_func ("/quotabar/panel/presentation/periods-and-colors", test_panel_projection_maps_periods_and_usage_colors);
+  g_test_add_func ("/quotabar/panel/presentation/remaining-mode", test_panel_projection_can_show_remaining_without_changing_usage_color);
   g_test_add_func ("/quotabar/panel/presentation/tooltip-content", test_panel_tooltip_contains_provenance_usage_and_reset);
   g_test_add_func ("/quotabar/panel/presentation/tooltip-missing-values", test_panel_tooltip_shows_missing_values_without_zero);
   g_test_add_func ("/quotabar/panel/ipc/async-snapshot", test_ipc_snapshot_is_async_and_decoded);
+  g_test_add_func ("/quotabar/panel/ipc/settings-patch", test_ipc_settings_patch_is_async_and_decoded);
   g_test_add_func ("/quotabar/panel/ipc/cancel-suppresses-callback", test_ipc_cancel_suppresses_callback);
   g_test_add_func ("/quotabar/panel/ipc/reconnect-after-daemon-returns", test_ipc_client_recovers_after_daemon_returns);
   return g_test_run ();

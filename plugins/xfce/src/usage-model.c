@@ -8,6 +8,7 @@ struct _QuotaUsageWindow
   gchar *id;
   gchar *label;
   gchar *period;
+  gchar *model;
   gchar *resets_at;
   gboolean has_used_percent;
   gdouble used_percent;
@@ -39,6 +40,7 @@ usage_window_free (gpointer data)
   g_free (window->id);
   g_free (window->label);
   g_free (window->period);
+  g_free (window->model);
   g_free (window->resets_at);
   g_free (window);
 }
@@ -144,6 +146,9 @@ parse_window (JsonNode *node, GError **error)
   if (value == NULL)
     goto invalid;
   window->period = g_strdup (value);
+  window->model = optional_string (object, "model", error);
+  if (error != NULL && *error != NULL)
+    goto invalid;
   window->resets_at = optional_string (object, "resetsAt", error);
   if (error != NULL && *error != NULL)
     goto invalid;
@@ -328,6 +333,7 @@ const QuotaUsageWindow *quota_provider_usage_get_window (const QuotaProviderUsag
 const gchar *quota_usage_window_get_id (const QuotaUsageWindow *window) { return window == NULL ? NULL : window->id; }
 const gchar *quota_usage_window_get_label (const QuotaUsageWindow *window) { return window == NULL ? NULL : window->label; }
 const gchar *quota_usage_window_get_period (const QuotaUsageWindow *window) { return window == NULL ? NULL : window->period; }
+const gchar *quota_usage_window_get_model (const QuotaUsageWindow *window) { return window == NULL ? NULL : window->model; }
 const gchar *quota_usage_window_get_resets_at (const QuotaUsageWindow *window) { return window == NULL ? NULL : window->resets_at; }
 
 gboolean

@@ -11,6 +11,10 @@ typedef void (*QuotaIpcCallback) (QuotaIpcClient *client,
                                   QuotaUsageSnapshot *snapshot,
                                   const GError *error,
                                   gpointer user_data);
+typedef void (*QuotaIpcSettingsCallback) (QuotaIpcClient *client,
+                                          const gchar *settings_json,
+                                          const GError *error,
+                                          gpointer user_data);
 
 #define QUOTA_TYPE_IPC_CLIENT (quota_ipc_client_get_type ())
 #define QUOTA_IPC_CLIENT(obj) (G_TYPE_CHECK_INSTANCE_CAST ((obj), QUOTA_TYPE_IPC_CLIENT, QuotaIpcClient))
@@ -24,6 +28,13 @@ void quota_ipc_client_request_snapshot (QuotaIpcClient *client,
 void quota_ipc_client_request_refresh (QuotaIpcClient *client,
                                        QuotaIpcCallback callback,
                                        gpointer user_data);
+void quota_ipc_client_request_settings (QuotaIpcClient *client,
+                                        QuotaIpcSettingsCallback callback,
+                                        gpointer user_data);
+void quota_ipc_client_update_settings (QuotaIpcClient *client,
+                                      const gchar *patch_json,
+                                      QuotaIpcSettingsCallback callback,
+                                      gpointer user_data);
 void quota_ipc_client_cancel (QuotaIpcClient *client);
 
 G_END_DECLS

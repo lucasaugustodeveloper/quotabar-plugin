@@ -7,6 +7,8 @@
 #include "ipc-client.h"
 #include "presentation.h"
 
+#include <json-glib/json-glib.h>
+
 typedef struct
 {
   XfcePanelPlugin *plugin;
@@ -17,12 +19,88 @@ typedef struct
   GdkScreen *screen;
   QuotaIpcClient *ipc;
   QuotaUsageSnapshot *snapshot;
+  gchar *settings_json;
   guint poll_source;
   gboolean stale;
 } QuotaBarPlugin;
 
+static const gchar *provider_ids[] = { "codex", "claude", "gemini" };
+
+static JsonObject *
+settings_object (const QuotaBarPlugin *state, JsonParser **parser_out)
+{
+  JsonParser *parser;
+  JsonNode *root;
+  if (state->settings_json == NULL)
+    return NULL;
+  parser = json_parser_new ();
+  if (!json_parser_load_from_data (parser, state->settings_json, -1, NULL))
+    {
+      g_object_unref (parser);
+      return NULL;
+    }
+  root = json_parser_get_root (parser);
+  if (!JSON_NODE_HOLDS_OBJECT (root))
+    {
+      g_object_unref (parser);
+      return NULL;
+    }
+  *parser_out = parser;
+  return json_node_get_object (root);
+}
+
+static gboolean
+settings_provider_visible (JsonObject *settings, const gchar *provider_id)
+{
+  JsonArray *providers;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "visibleProviders"))
+    return TRUE;
+  providers = json_object_get_array_member (settings, "visibleProviders");
+  for (i = 0; i < json_array_get_length (providers); i++)
+    if (g_strcmp0 (json_array_get_string_element (providers, i), provider_id) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static gboolean
+settings_window_visible (JsonObject *settings, const gchar *provider_id, const gchar *window_id)
+{
+  JsonArray *windows;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "visibleWindows"))
+    return TRUE;
+  windows = json_object_get_array_member (settings, "visibleWindows");
+  for (i = 0; i < json_array_get_length (windows); i++)
+    {
+      JsonObject *window = json_array_get_object_element (windows, i);
+      if (g_strcmp0 (json_object_get_string_member (window, "provider"), provider_id) == 0 &&
+          g_strcmp0 (json_object_get_string_member (window, "windowId"), window_id) == 0)
+        return json_object_get_boolean_member (window, "visible");
+    }
+  return TRUE;
+}
+
+static const gchar *
+settings_selected_model (JsonObject *settings, const gchar *provider_id)
+{
+  JsonArray *models;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "selectedModels"))
+    return NULL;
+  models = json_object_get_array_member (settings, "selectedModels");
+  for (i = 0; i < json_array_get_length (models); i++)
+    {
+      JsonObject *model = json_array_get_object_element (models, i);
+      if (g_strcmp0 (json_object_get_string_member (model, "provider"), provider_id) == 0)
+        return json_object_get_string_member (model, "model");
+    }
+  return NULL;
+}
+
 static void
-append_window (GtkWidget *provider_box, const QuotaUsageWindow *window, const gchar *tooltip)
+append_window (GtkWidget *provider_box, const QuotaUsageWindow *window,
+               const gchar *tooltip, gboolean show_remaining)
 {
   GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
   QuotaPanelWindowDisplay display;
@@ -30,7 +108,7 @@ append_window (GtkWidget *provider_box, const QuotaUsageWindow *window, const gc
   GtkWidget *bar = NULL;
   GtkWidget *percent_label;
 
-  quota_panel_window_display_init (&display, window);
+  quota_panel_window_display_init_for_mode (&display, window, show_remaining);
   mark = gtk_label_new (display.period_mark);
   gtk_widget_set_tooltip_text (mark, tooltip);
   if (display.show_bar)
@@ -70,8 +148,9 @@ snapshot_has_stale_provider (const QuotaUsageSnapshot *snapshot)
 static gchar *
 snapshot_tooltip (const QuotaBarPlugin *state)
 {
-  static const gchar *provider_ids[] = { "codex", "claude", "gemini" };
   GString *tooltip = g_string_new ("QuotaBar");
+  JsonParser *parser = NULL;
+  JsonObject *settings = settings_object (state, &parser);
   guint i;
 
   if (state->snapshot == NULL)
@@ -81,16 +160,19 @@ snapshot_tooltip (const QuotaBarPlugin *state)
       {
         const QuotaProviderUsage *provider = quota_usage_snapshot_get_provider (state->snapshot, provider_ids[i]);
         gchar *provider_tip = quota_panel_provider_tooltip (provider, state->stale);
-        g_string_append_printf (tooltip, "\n\n%s\n%s",
-                                quota_panel_provider_name (provider_ids[i]), provider_tip);
+        if (settings_provider_visible (settings, provider_ids[i]))
+          g_string_append_printf (tooltip, "\n\n%s\n%s",
+                                  quota_panel_provider_name (provider_ids[i]), provider_tip);
         g_free (provider_tip);
       }
+  g_clear_object (&parser);
   return g_string_free (tooltip, FALSE);
 }
 
 static GtkWidget *
 render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
-                 gboolean stale, gboolean compact)
+                 gboolean stale, gboolean compact, gboolean show_remaining,
+                 JsonObject *settings)
 {
   GtkWidget *provider_box = gtk_box_new (compact ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL,
                                         compact ? 5 : 1);
@@ -123,7 +205,15 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
     }
   else
     for (i = 0; i < count; i++)
-      append_window (provider_box, quota_provider_usage_get_window (provider, i), tip);
+      {
+        const QuotaUsageWindow *window = quota_provider_usage_get_window (provider, i);
+        const gchar *selected_model = settings_selected_model (settings, provider_id);
+        const gchar *window_model = quota_usage_window_get_model (window);
+        if (settings_window_visible (settings, provider_id, quota_usage_window_get_id (window)) &&
+            (selected_model == NULL || selected_model[0] == '\0' ||
+             g_strcmp0 (selected_model, window_model) == 0))
+          append_window (provider_box, window, tip, show_remaining);
+      }
   gtk_widget_set_tooltip_text (provider_box, tip);
   g_free (tip);
   return provider_box;
@@ -135,8 +225,15 @@ render_snapshot (QuotaBarPlugin *state)
   GList *children = gtk_container_get_children (GTK_CONTAINER (state->root));
   GList *item;
   GtkOrientation orientation = xfce_panel_plugin_get_orientation (state->plugin);
-  gboolean compact = orientation == GTK_ORIENTATION_HORIZONTAL &&
+  JsonParser *settings_parser = NULL;
+  JsonObject *settings = settings_object (state, &settings_parser);
+  gboolean configured_compact = settings != NULL && json_object_get_boolean_member (settings, "compact");
+  gboolean show_remaining = settings != NULL && json_object_get_boolean_member (settings, "showRemaining");
+  gboolean compact = settings != NULL ? configured_compact :
+                     orientation == GTK_ORIENTATION_HORIZONTAL &&
                      xfce_panel_plugin_get_size (state->plugin) <= 32;
+  JsonArray *provider_order = settings != NULL && json_object_has_member (settings, "providerOrder")
+                                ? json_object_get_array_member (settings, "providerOrder") : NULL;
   guint i;
 
   for (item = children; item != NULL; item = item->next)
@@ -155,21 +252,27 @@ render_snapshot (QuotaBarPlugin *state)
     {
       gtk_label_set_text (GTK_LABEL (state->status), state->stale ? "stale" : "offline");
       gtk_widget_show_all (state->root);
+      g_clear_object (&settings_parser);
       return;
     }
 
   gtk_label_set_text (GTK_LABEL (state->status), state->stale || snapshot_has_stale_provider (state->snapshot)
                                                         ? "!" : "");
-  {
-    static const gchar *provider_ids[] = { "codex", "claude", "gemini" };
-    for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+  for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
     {
-      const QuotaProviderUsage *provider = quota_usage_snapshot_get_provider (state->snapshot, provider_ids[i]);
-      GtkWidget *provider_box = render_provider (provider_ids[i], provider, state->stale, compact);
+      const gchar *provider_id = provider_order != NULL && i < json_array_get_length (provider_order)
+                                   ? json_array_get_string_element (provider_order, i) : provider_ids[i];
+      const QuotaProviderUsage *provider;
+      GtkWidget *provider_box;
+      if (!settings_provider_visible (settings, provider_id))
+        continue;
+      provider = quota_usage_snapshot_get_provider (state->snapshot, provider_id);
+      provider_box = render_provider (provider_id, provider, state->stale, compact,
+                                      show_remaining, settings);
       gtk_box_pack_start (GTK_BOX (state->root), provider_box, FALSE, FALSE, 0);
     }
-  }
   gtk_widget_show_all (state->root);
+  g_clear_object (&settings_parser);
 }
 
 static void
@@ -224,17 +327,404 @@ on_refresh (GtkMenuItem *item, gpointer user_data)
   quota_ipc_client_request_refresh (state->ipc, refresh_received, state);
 }
 
+typedef struct
+{
+  gchar *provider;
+  gchar *window_id;
+  GtkWidget *visible;
+} WindowPreference;
+
+typedef struct
+{
+  QuotaBarPlugin *state;
+  GtkWidget *dialog;
+  GtkWidget *visible[3];
+  GtkWidget *order[3];
+  GtkWidget *model[3];
+  GtkWidget *compact;
+  GtkWidget *remaining;
+  GtkWidget *interval;
+  GPtrArray *windows;
+} PreferencesDialog;
+
+static void
+window_preference_free (gpointer data)
+{
+  WindowPreference *preference = data;
+  g_free (preference->provider);
+  g_free (preference->window_id);
+  g_free (preference);
+}
+
+static gboolean
+setting_provider_visible (JsonObject *settings, const gchar *provider_id)
+{
+  JsonArray *providers;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "visibleProviders"))
+    return TRUE;
+  providers = json_object_get_array_member (settings, "visibleProviders");
+  for (i = 0; i < json_array_get_length (providers); i++)
+    if (g_strcmp0 (json_array_get_string_element (providers, i), provider_id) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static guint
+setting_provider_position (JsonObject *settings, const gchar *provider_id)
+{
+  JsonArray *providers;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "providerOrder"))
+    return 1;
+  providers = json_object_get_array_member (settings, "providerOrder");
+  for (i = 0; i < json_array_get_length (providers); i++)
+    if (g_strcmp0 (json_array_get_string_element (providers, i), provider_id) == 0)
+      return i + 1;
+  return 1;
+}
+
+static const gchar *
+setting_model_for_provider (JsonObject *settings, const gchar *provider_id)
+{
+  JsonArray *models;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "selectedModels"))
+    return "";
+  models = json_object_get_array_member (settings, "selectedModels");
+  for (i = 0; i < json_array_get_length (models); i++)
+    {
+      JsonObject *model = json_array_get_object_element (models, i);
+      if (g_strcmp0 (json_object_get_string_member (model, "provider"), provider_id) == 0)
+        return json_object_get_string_member (model, "model");
+    }
+  return "";
+}
+
+static gboolean
+setting_window_visible (JsonObject *settings, const gchar *provider_id, const gchar *window_id)
+{
+  JsonArray *windows;
+  guint i;
+  if (settings == NULL || !json_object_has_member (settings, "visibleWindows"))
+    return TRUE;
+  windows = json_object_get_array_member (settings, "visibleWindows");
+  for (i = 0; i < json_array_get_length (windows); i++)
+    {
+      JsonObject *window = json_array_get_object_element (windows, i);
+      if (g_strcmp0 (json_object_get_string_member (window, "provider"), provider_id) == 0 &&
+          g_strcmp0 (json_object_get_string_member (window, "windowId"), window_id) == 0)
+        return json_object_get_boolean_member (window, "visible");
+    }
+  return TRUE;
+}
+
+static void
+settings_saved (QuotaIpcClient *client, const gchar *settings_json,
+                const GError *error, gpointer user_data)
+{
+  QuotaBarPlugin *state = user_data;
+  (void) client;
+  if (error != NULL || settings_json == NULL)
+    {
+      GtkWidget *message = gtk_message_dialog_new (NULL, GTK_DIALOG_DESTROY_WITH_PARENT,
+                                                   GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE,
+                                                   "Não foi possível salvar as preferências compartilhadas.");
+      g_signal_connect_swapped (message, "response", G_CALLBACK (gtk_widget_destroy), message);
+      gtk_widget_show (message);
+      return;
+    }
+  g_free (state->settings_json);
+  state->settings_json = g_strdup (settings_json);
+  render_snapshot (state);
+}
+
+static void
+preferences_response (GtkDialog *dialog, gint response, gpointer user_data)
+{
+  PreferencesDialog *preferences = user_data;
+  JsonBuilder *builder;
+  JsonGenerator *generator;
+  JsonNode *root;
+  gchar *patch_json;
+  guint rank;
+  gboolean seen[3] = { FALSE, FALSE, FALSE };
+  guint i;
+  if (response != GTK_RESPONSE_ACCEPT)
+    {
+      gtk_widget_destroy (GTK_WIDGET (dialog));
+      return;
+    }
+
+  for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+    {
+      gint order = gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (preferences->order[i]));
+      if (order < 1 || order > 3 || seen[order - 1])
+        {
+          GtkWidget *message = gtk_message_dialog_new (GTK_WINDOW (dialog), GTK_DIALOG_DESTROY_WITH_PARENT,
+                                                       GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE,
+                                                       "A ordem dos provedores precisa usar as posições 1, 2 e 3 uma vez cada.");
+          g_signal_connect_swapped (message, "response", G_CALLBACK (gtk_widget_destroy), message);
+          gtk_widget_show (message);
+          return;
+        }
+      seen[order - 1] = TRUE;
+    }
+
+  builder = json_builder_new ();
+  json_builder_begin_object (builder);
+  json_builder_set_member_name (builder, "providerOrder");
+  json_builder_begin_array (builder);
+  for (rank = 1; rank <= 3; rank++)
+    for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+      if (gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (preferences->order[i])) == (gint) rank)
+        json_builder_add_string_value (builder, provider_ids[i]);
+  json_builder_end_array (builder);
+  json_builder_set_member_name (builder, "visibleProviders");
+  json_builder_begin_array (builder);
+  for (rank = 1; rank <= 3; rank++)
+    for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+      if (gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (preferences->order[i])) == (gint) rank &&
+          gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (preferences->visible[i])))
+        json_builder_add_string_value (builder, provider_ids[i]);
+  json_builder_end_array (builder);
+  json_builder_set_member_name (builder, "visibleWindows");
+  json_builder_begin_array (builder);
+  for (i = 0; i < preferences->windows->len; i++)
+    {
+      WindowPreference *window = g_ptr_array_index (preferences->windows, i);
+      json_builder_begin_object (builder);
+      json_builder_set_member_name (builder, "provider");
+      json_builder_add_string_value (builder, window->provider);
+      json_builder_set_member_name (builder, "windowId");
+      json_builder_add_string_value (builder, window->window_id);
+      json_builder_set_member_name (builder, "visible");
+      json_builder_add_boolean_value (builder,
+                                      gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (window->visible)));
+      json_builder_end_object (builder);
+    }
+  json_builder_end_array (builder);
+  json_builder_set_member_name (builder, "selectedModels");
+  json_builder_begin_array (builder);
+  for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+    {
+      gchar *model = gtk_combo_box_text_get_active_text (GTK_COMBO_BOX_TEXT (preferences->model[i]));
+      if (model == NULL || g_str_equal (model, "Qualquer modelo"))
+        {
+          g_free (model);
+          continue;
+        }
+      if (model[0] == '\0')
+        {
+          g_free (model);
+        continue;
+        }
+      json_builder_begin_object (builder);
+      json_builder_set_member_name (builder, "provider");
+      json_builder_add_string_value (builder, provider_ids[i]);
+      json_builder_set_member_name (builder, "model");
+      json_builder_add_string_value (builder, model);
+      json_builder_end_object (builder);
+      g_free (model);
+    }
+  json_builder_end_array (builder);
+  json_builder_set_member_name (builder, "compact");
+  json_builder_add_boolean_value (builder,
+                                  gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (preferences->compact)));
+  json_builder_set_member_name (builder, "showRemaining");
+  json_builder_add_boolean_value (builder,
+                                  gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (preferences->remaining)));
+  json_builder_set_member_name (builder, "refreshIntervalSeconds");
+  json_builder_add_int_value (builder,
+                              gtk_spin_button_get_value_as_int (GTK_SPIN_BUTTON (preferences->interval)));
+  json_builder_end_object (builder);
+  root = json_builder_get_root (builder);
+  generator = json_generator_new ();
+  json_generator_set_root (generator, root);
+  patch_json = json_generator_to_data (generator, NULL);
+  quota_ipc_client_update_settings (preferences->state->ipc, patch_json, settings_saved, preferences->state);
+  g_free (patch_json);
+  json_node_free (root);
+  g_object_unref (generator);
+  g_object_unref (builder);
+  gtk_widget_destroy (GTK_WIDGET (dialog));
+}
+
+static void
+preferences_dialog_destroyed (GtkWidget *dialog, gpointer user_data)
+{
+  PreferencesDialog *preferences = user_data;
+  (void) dialog;
+  g_ptr_array_unref (preferences->windows);
+  g_free (preferences);
+}
+
+static void
+show_preferences_dialog (QuotaBarPlugin *state)
+{
+  PreferencesDialog *preferences = g_new0 (PreferencesDialog, 1);
+  JsonParser *parser = NULL;
+  JsonObject *settings = settings_object (state, &parser);
+  GtkWidget *content;
+  GtkWidget *grid;
+  guint i;
+  preferences->state = state;
+  preferences->windows = g_ptr_array_new_with_free_func (window_preference_free);
+  preferences->dialog = gtk_dialog_new_with_buttons ("QuotaBar — Propriedades", NULL,
+                                                       GTK_DIALOG_DESTROY_WITH_PARENT,
+                                                       "Cancelar", GTK_RESPONSE_CANCEL,
+                                                       "Salvar", GTK_RESPONSE_ACCEPT, NULL);
+  gtk_window_set_default_size (GTK_WINDOW (preferences->dialog), 480, 520);
+  content = gtk_dialog_get_content_area (GTK_DIALOG (preferences->dialog));
+  grid = gtk_grid_new ();
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 10);
+  gtk_container_set_border_width (GTK_CONTAINER (grid), 12);
+  gtk_box_pack_start (GTK_BOX (content), grid, TRUE, TRUE, 0);
+
+  for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+    {
+      GtkWidget *name = gtk_label_new (quota_panel_provider_name (provider_ids[i]));
+      gchar *order_text = g_strdup_printf ("Ordem de %s", quota_panel_provider_name (provider_ids[i]));
+      preferences->visible[i] = gtk_check_button_new_with_label ("Exibir");
+      preferences->order[i] = gtk_spin_button_new_with_range (1, 3, 1);
+      preferences->model[i] = gtk_combo_box_text_new ();
+      gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (preferences->visible[i]),
+                                    setting_provider_visible (settings, provider_ids[i]));
+      gtk_spin_button_set_value (GTK_SPIN_BUTTON (preferences->order[i]),
+                                 setting_provider_position (settings, provider_ids[i]));
+      gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (preferences->model[i]), "Qualquer modelo");
+      {
+        const QuotaProviderUsage *provider = quota_usage_snapshot_get_provider (state->snapshot, provider_ids[i]);
+        const gchar *selected_model = setting_model_for_provider (settings, provider_ids[i]);
+        gboolean selected_found = selected_model[0] == '\0';
+        guint j;
+        gint selected_index = 0;
+        for (j = 0; provider != NULL && j < quota_provider_usage_get_window_count (provider); j++)
+          {
+            const gchar *model = quota_usage_window_get_model (quota_provider_usage_get_window (provider, j));
+            guint k;
+            gboolean already_added = FALSE;
+            if (model == NULL || model[0] == '\0')
+              continue;
+            for (k = 0; k < j; k++)
+              if (g_strcmp0 (model, quota_usage_window_get_model (quota_provider_usage_get_window (provider, k))) == 0)
+                already_added = TRUE;
+            if (already_added)
+              continue;
+            gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (preferences->model[i]), model);
+            if (g_strcmp0 (model, selected_model) == 0)
+              {
+                selected_index = (gint) gtk_tree_model_iter_n_children (
+                    gtk_combo_box_get_model (GTK_COMBO_BOX (preferences->model[i])), NULL) - 1;
+                selected_found = TRUE;
+              }
+          }
+        if (!selected_found)
+          {
+            gtk_combo_box_text_append_text (GTK_COMBO_BOX_TEXT (preferences->model[i]), selected_model);
+            selected_index = gtk_tree_model_iter_n_children (
+                gtk_combo_box_get_model (GTK_COMBO_BOX (preferences->model[i])), NULL) - 1;
+          }
+        gtk_combo_box_set_active (GTK_COMBO_BOX (preferences->model[i]), selected_index);
+      }
+      gtk_grid_attach (GTK_GRID (grid), name, 0, (gint) i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), preferences->visible[i], 1, (gint) i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), gtk_label_new (order_text), 2, (gint) i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), preferences->order[i], 3, (gint) i, 1, 1);
+      g_free (order_text);
+      gtk_grid_attach (GTK_GRID (grid), gtk_label_new ("Modelo"), 4, (gint) i, 1, 1);
+      gtk_grid_attach (GTK_GRID (grid), preferences->model[i], 5, (gint) i, 1, 1);
+    }
+
+  preferences->compact = gtk_check_button_new_with_label ("Modo compacto");
+  preferences->remaining = gtk_check_button_new_with_label ("Mostrar percentual restante");
+  preferences->interval = gtk_spin_button_new_with_range (60, 3600, 60);
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (preferences->compact),
+                                settings != NULL && json_object_get_boolean_member (settings, "compact"));
+  gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (preferences->remaining),
+                                settings != NULL && json_object_get_boolean_member (settings, "showRemaining"));
+  gtk_spin_button_set_value (GTK_SPIN_BUTTON (preferences->interval),
+                             settings != NULL ? json_object_get_int_member (settings, "refreshIntervalSeconds") : 300);
+  gtk_grid_attach (GTK_GRID (grid), preferences->compact, 0, 3, 3, 1);
+  gtk_grid_attach (GTK_GRID (grid), preferences->remaining, 3, 3, 3, 1);
+  gtk_grid_attach (GTK_GRID (grid), gtk_label_new ("Atualização (segundos)"), 0, 4, 3, 1);
+  gtk_grid_attach (GTK_GRID (grid), preferences->interval, 3, 4, 1, 1);
+
+  {
+    gint row = 5;
+    for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
+      {
+        const QuotaProviderUsage *provider = quota_usage_snapshot_get_provider (state->snapshot, provider_ids[i]);
+        guint j;
+        for (j = 0; provider != NULL && j < quota_provider_usage_get_window_count (provider); j++)
+          {
+            const QuotaUsageWindow *window = quota_provider_usage_get_window (provider, j);
+            WindowPreference *preference = g_new0 (WindowPreference, 1);
+            gchar *label = g_strdup_printf ("%s · %s", quota_panel_provider_name (provider_ids[i]),
+                                            quota_usage_window_get_label (window));
+            GtkWidget *check = gtk_check_button_new_with_label (label);
+            preference->provider = g_strdup (provider_ids[i]);
+            preference->window_id = g_strdup (quota_usage_window_get_id (window));
+            preference->visible = check;
+            gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (check),
+                                          setting_window_visible (settings, provider_ids[i], preference->window_id));
+            gtk_grid_attach (GTK_GRID (grid), check, 0, row++, 6, 1);
+            g_ptr_array_add (preferences->windows, preference);
+            g_free (label);
+          }
+      }
+    if (preferences->windows->len == 0)
+      gtk_grid_attach (GTK_GRID (grid), gtk_label_new ("As janelas de cota aparecerão aqui quando houver dados."),
+                       0, row, 6, 1);
+  }
+  g_clear_object (&parser);
+  g_signal_connect (preferences->dialog, "response", G_CALLBACK (preferences_response), preferences);
+  g_signal_connect (preferences->dialog, "destroy", G_CALLBACK (preferences_dialog_destroyed), preferences);
+  xfce_panel_plugin_take_window (state->plugin, GTK_WINDOW (preferences->dialog));
+  gtk_widget_show_all (preferences->dialog);
+}
+
+static void
+settings_received (QuotaIpcClient *client, const gchar *settings_json,
+                   const GError *error, gpointer user_data)
+{
+  QuotaBarPlugin *state = user_data;
+  (void) client;
+  if (error != NULL || settings_json == NULL)
+    {
+      GtkWidget *message = gtk_message_dialog_new (NULL, GTK_DIALOG_DESTROY_WITH_PARENT,
+                                                   GTK_MESSAGE_WARNING, GTK_BUTTONS_CLOSE,
+                                                   "Não foi possível carregar as preferências do daemon.");
+      g_signal_connect_swapped (message, "response", G_CALLBACK (gtk_widget_destroy), message);
+      gtk_widget_show (message);
+      return;
+    }
+  g_free (state->settings_json);
+  state->settings_json = g_strdup (settings_json);
+  render_snapshot (state);
+  show_preferences_dialog (state);
+}
+
+static void
+settings_background_received (QuotaIpcClient *client, const gchar *settings_json,
+                              const GError *error, gpointer user_data)
+{
+  QuotaBarPlugin *state = user_data;
+  (void) client;
+  if (error != NULL || settings_json == NULL)
+    return;
+  g_free (state->settings_json);
+  state->settings_json = g_strdup (settings_json);
+  render_snapshot (state);
+}
+
 static void
 on_properties (XfcePanelPlugin *plugin, gpointer user_data)
 {
-  GtkWidget *dialog = gtk_message_dialog_new (NULL, GTK_DIALOG_DESTROY_WITH_PARENT,
-                                               GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE,
-                                               "As preferências compartilhadas serão conectadas na T08.");
-  (void) user_data;
-  gtk_window_set_title (GTK_WINDOW (dialog), "QuotaBar — Propriedades");
-  xfce_panel_plugin_take_window (plugin, GTK_WINDOW (dialog));
-  g_signal_connect_swapped (dialog, "response", G_CALLBACK (gtk_widget_destroy), dialog);
-  gtk_widget_show (dialog);
+  QuotaBarPlugin *state = user_data;
+  (void) plugin;
+  quota_ipc_client_request_settings (state->ipc, settings_received, state);
 }
 
 static void
@@ -291,6 +781,7 @@ on_free_data (XfcePanelPlugin *plugin, gpointer user_data)
     gtk_style_context_remove_provider_for_screen (state->screen, GTK_STYLE_PROVIDER (state->css_provider));
   g_clear_object (&state->css_provider);
   quota_usage_snapshot_free (state->snapshot);
+  g_free (state->settings_json);
   g_free (state);
 }
 
@@ -352,6 +843,7 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
   g_signal_connect (plugin, "orientation-changed", G_CALLBACK (on_panel_orientation_changed), state);
   g_signal_connect (plugin, "free-data", G_CALLBACK (on_free_data), state);
 
+  quota_ipc_client_request_settings (state->ipc, settings_background_received, state);
   poll_daemon (state);
   state->poll_source = g_timeout_add_seconds (5, poll_daemon, state);
 }

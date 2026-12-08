@@ -20,6 +20,11 @@ pub struct IpcRequest {
 }
 
 impl IpcRequest {
+    /// Validates the request envelope, method, and method-specific parameters.
+    ///
+    /// # Errors
+    ///
+    /// Returns a sanitized contract error when the request is unsupported or malformed.
     pub fn validate(&self) -> Result<(), ContractError> {
         if self.version != IPC_VERSION {
             return Err(ContractError::new(
@@ -75,6 +80,70 @@ fn validate_settings_patch(params: &serde_json::Map<String, Value>) -> Result<()
                     matches!(provider.as_str(), Some("codex" | "claude" | "gemini"))
                 })
             }),
+            "providerOrder" => value.as_array().is_some_and(|providers| {
+                let parsed = providers
+                    .iter()
+                    .map(|provider| serde_json::from_value::<Provider>(provider.clone()))
+                    .collect::<Result<Vec<_>, _>>();
+                parsed.is_ok_and(|providers| {
+                    providers.len() == 3
+                        && providers
+                            .iter()
+                            .copied()
+                            .collect::<std::collections::HashSet<_>>()
+                            .len()
+                            == 3
+                })
+            }),
+            "visibleWindows" => value.as_array().is_some_and(|windows| {
+                let valid_entries = windows
+                    .iter()
+                    .filter_map(|window| window.as_object())
+                    .filter_map(|window| {
+                        Some((
+                            window.get("provider")?.as_str()?,
+                            window.get("windowId")?.as_str()?,
+                        ))
+                    })
+                    .collect::<std::collections::HashSet<_>>();
+                windows.len() <= 256
+                    && valid_entries.len() == windows.len()
+                    && windows.iter().all(|window| {
+                        let Some(window) = window.as_object() else {
+                            return false;
+                        };
+                        if window.len() != 3
+                            || !window.contains_key("provider")
+                            || !window.contains_key("windowId")
+                            || !window.contains_key("visible")
+                            || !window["visible"].is_boolean()
+                        {
+                            return false;
+                        }
+                        serde_json::from_value::<Provider>(window["provider"].clone()).is_ok()
+                            && valid_setting_text(&window["windowId"], 128)
+                    })
+            }),
+            "selectedModels" => value.as_array().is_some_and(|models| {
+                models.len() <= 3
+                    && models.iter().all(|model| {
+                        let Some(model) = model.as_object() else {
+                            return false;
+                        };
+                        model.len() == 2
+                            && model.contains_key("provider")
+                            && model.contains_key("model")
+                            && serde_json::from_value::<Provider>(model["provider"].clone()).is_ok()
+                            && valid_setting_text(&model["model"], 256)
+                    })
+                    && models
+                        .iter()
+                        .filter_map(|model| model.get("provider"))
+                        .filter_map(Value::as_str)
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == models.len()
+            }),
             _ => false,
         };
         if !valid {
@@ -85,6 +154,12 @@ fn validate_settings_patch(params: &serde_json::Map<String, Value>) -> Result<()
         }
     }
     Ok(())
+}
+
+fn valid_setting_text(value: &Value, max_bytes: usize) -> bool {
+    value.as_str().is_some_and(|text| {
+        !text.is_empty() && text.len() <= max_bytes && !text.chars().any(char::is_control)
+    })
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -99,6 +174,11 @@ pub struct IpcResponse {
 }
 
 impl IpcResponse {
+    /// Validates the response envelope and its result/error exclusivity.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when the version, ID, or envelope is invalid.
     pub fn validate(&self) -> Result<(), ContractError> {
         if self.version != IPC_VERSION {
             return Err(ContractError::new(
@@ -186,6 +266,11 @@ pub struct SnapshotResult {
 }
 
 impl SnapshotResult {
+    /// Validates the snapshot timestamp and every provider record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when snapshot data is invalid.
     pub fn validate(&self) -> Result<(), ContractError> {
         if let Some(timestamp) = &self.updated_at {
             validate_utc_timestamp(timestamp)?;
@@ -199,15 +284,125 @@ impl SnapshotResult {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderWindowSetting {
+    pub provider: Provider,
+    pub window_id: String,
+    pub visible: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderModelSetting {
+    pub provider: Provider,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub compact: bool,
     pub show_remaining: bool,
     pub visible_providers: Vec<Provider>,
+    /// Display ordering retained when providers are hidden.
+    pub provider_order: Vec<Provider>,
+    pub visible_windows: Vec<ProviderWindowSetting>,
+    pub selected_models: Vec<ProviderModelSetting>,
     pub refresh_interval_seconds: u64,
 }
 
+impl Default for Settings {
+    fn default() -> Self {
+        let provider_order = vec![Provider::Codex, Provider::Claude, Provider::Gemini];
+        Self {
+            compact: false,
+            show_remaining: false,
+            visible_providers: provider_order.clone(),
+            provider_order,
+            visible_windows: Vec::new(),
+            selected_models: Vec::new(),
+            refresh_interval_seconds: 300,
+        }
+    }
+}
+
 impl Settings {
+    /// Validates persisted preferences and their supported ranges.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when a preference is invalid or inconsistent.
     pub fn validate(&self) -> Result<(), ContractError> {
+        let all_providers = [Provider::Codex, Provider::Claude, Provider::Gemini];
+        if self.provider_order.len() != all_providers.len()
+            || all_providers
+                .iter()
+                .any(|provider| !self.provider_order.contains(provider))
+            || self
+                .provider_order
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != all_providers.len()
+        {
+            return Err(ContractError::new(
+                "invalid_data",
+                "Provider order must contain each supported provider once",
+            ));
+        }
+        if self
+            .visible_providers
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            != self.visible_providers.len()
+            || self
+                .visible_providers
+                .iter()
+                .any(|provider| !self.provider_order.contains(provider))
+        {
+            return Err(ContractError::new(
+                "invalid_data",
+                "Visible providers must be unique supported providers",
+            ));
+        }
+        if self.visible_windows.len() > 256
+            || self.visible_windows.iter().any(|setting| {
+                setting.window_id.is_empty()
+                    || setting.window_id.len() > 128
+                    || setting.window_id.chars().any(char::is_control)
+            })
+            || self
+                .visible_windows
+                .iter()
+                .map(|setting| (&setting.provider, &setting.window_id))
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != self.visible_windows.len()
+        {
+            return Err(ContractError::new(
+                "invalid_data",
+                "Window visibility settings are invalid",
+            ));
+        }
+        if self.selected_models.len() > 3
+            || self.selected_models.iter().any(|setting| {
+                setting.model.is_empty()
+                    || setting.model.len() > 256
+                    || setting.model.chars().any(char::is_control)
+            })
+            || self
+                .selected_models
+                .iter()
+                .map(|setting| &setting.provider)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != self.selected_models.len()
+        {
+            return Err(ContractError::new(
+                "invalid_data",
+                "Selected model settings are invalid",
+            ));
+        }
         if !(MIN_REFRESH_INTERVAL_SECONDS..=MAX_REFRESH_INTERVAL_SECONDS)
             .contains(&self.refresh_interval_seconds)
         {
@@ -227,6 +422,11 @@ pub struct RefreshResult {
 }
 
 impl ProviderUsage {
+    /// Validates timestamps, windows, and the provider status/error relationship.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when provider usage is malformed.
     pub fn validate(&self) -> Result<(), ContractError> {
         if let Some(timestamp) = &self.updated_at {
             validate_utc_timestamp(timestamp)?;
@@ -269,6 +469,11 @@ pub struct UsageWindow {
 }
 
 impl UsageWindow {
+    /// Validates identity, percentages, and reset timestamps.
+    ///
+    /// # Errors
+    ///
+    /// Returns a contract error when a window contains invalid data.
     pub fn validate(&self) -> Result<(), ContractError> {
         if self.id.is_empty() || self.label.is_empty() {
             return Err(ContractError::new(

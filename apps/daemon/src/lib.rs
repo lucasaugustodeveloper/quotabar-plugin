@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
-        fs::{FileTypeExt, MetadataExt, PermissionsExt},
+        fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -17,37 +17,56 @@ use std::{
 };
 
 use quotabar_core::contract::{
-    ContractError, IPC_VERSION, IpcRequest, IpcResponse, MAX_MESSAGE_BYTES, ProviderStatus,
-    ProviderUsage, REQUEST_TIMEOUT_MILLIS, RefreshResult, Settings, SnapshotResult, Source,
+    ContractError, IPC_VERSION, IpcRequest, IpcResponse, MAX_MESSAGE_BYTES, Provider,
+    ProviderModelSetting, ProviderStatus, ProviderUsage, ProviderWindowSetting,
+    REQUEST_TIMEOUT_MILLIS, RefreshResult, Settings, SnapshotResult, Source,
 };
 use quotabar_providers::{ProviderScheduler, SchedulerConfig};
 use serde_json::Value;
 
 const SOCKET_NAME: &str = "daemon.sock";
-const REFRESH_TICK: Duration = Duration::from_mins(5);
+const REFRESH_TICK: Duration = Duration::from_mins(1);
 
 /// Shared cache and settings used by IPC requests and background refreshes.
 pub struct DaemonState {
     scheduler: Arc<ProviderScheduler>,
     settings: Mutex<Settings>,
+    settings_path: Option<PathBuf>,
     refresh_started: Mutex<Option<Instant>>,
 }
 
 impl DaemonState {
     #[must_use]
     pub fn new(scheduler: Arc<ProviderScheduler>) -> Self {
+        let settings_path = default_settings_path();
+        Self::with_settings_path(scheduler, settings_path)
+    }
+
+    /// Creates a daemon state that persists settings at a caller supplied path.
+    #[must_use]
+    pub fn new_with_settings_path(scheduler: Arc<ProviderScheduler>, path: PathBuf) -> Self {
+        Self::with_settings_path(scheduler, Some(path))
+    }
+
+    /// Creates an in-memory state, primarily for isolated tests.
+    #[must_use]
+    pub fn new_in_memory(scheduler: Arc<ProviderScheduler>) -> Self {
+        Self::with_settings_path(scheduler, None)
+    }
+
+    fn with_settings_path(
+        scheduler: Arc<ProviderScheduler>,
+        settings_path: Option<PathBuf>,
+    ) -> Self {
+        let settings = settings_path
+            .as_deref()
+            .and_then(|path| load_settings(path).ok())
+            .unwrap_or_default();
+        scheduler.set_refresh_interval(Duration::from_secs(settings.refresh_interval_seconds));
         Self {
             scheduler,
-            settings: Mutex::new(Settings {
-                compact: false,
-                show_remaining: false,
-                visible_providers: vec![
-                    quotabar_core::contract::Provider::Codex,
-                    quotabar_core::contract::Provider::Claude,
-                    quotabar_core::contract::Provider::Gemini,
-                ],
-                refresh_interval_seconds: 300,
-            }),
+            settings: Mutex::new(settings),
+            settings_path,
             refresh_started: Mutex::new(None),
         }
     }
@@ -146,40 +165,20 @@ impl DaemonState {
                     .settings
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(value) = request.params.get("compact").and_then(Value::as_bool) {
-                    settings.compact = value;
+                match apply_settings_patch(
+                    &settings,
+                    &request.params,
+                    self.settings_path.as_deref(),
+                ) {
+                    Ok(updated) => {
+                        self.scheduler.set_refresh_interval(Duration::from_secs(
+                            updated.refresh_interval_seconds,
+                        ));
+                        *settings = updated;
+                        serde_json::to_value(settings.clone())
+                    }
+                    Err(error) => return error_response(id, error),
                 }
-                if let Some(value) = request.params.get("showRemaining").and_then(Value::as_bool) {
-                    settings.show_remaining = value;
-                }
-                if let Some(value) = request
-                    .params
-                    .get("refreshIntervalSeconds")
-                    .and_then(Value::as_u64)
-                {
-                    settings.refresh_interval_seconds = value;
-                }
-                if let Some(value) = request
-                    .params
-                    .get("visibleProviders")
-                    .and_then(Value::as_array)
-                {
-                    settings.visible_providers = value
-                        .iter()
-                        .filter_map(|provider| match provider.as_str() {
-                            Some("codex") => Some(quotabar_core::contract::Provider::Codex),
-                            Some("claude") => Some(quotabar_core::contract::Provider::Claude),
-                            Some("gemini") => Some(quotabar_core::contract::Provider::Gemini),
-                            _ => None,
-                        })
-                        .fold(Vec::new(), |mut unique, provider| {
-                            if !unique.contains(&provider) {
-                                unique.push(provider);
-                            }
-                            unique
-                        });
-                }
-                serde_json::to_value(settings.clone())
             }
             _ => unreachable!("validated IPC method"),
         };
@@ -196,6 +195,186 @@ impl DaemonState {
             ),
         }
     }
+}
+
+fn default_settings_path() -> Option<PathBuf> {
+    if let Some(config_home) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(PathBuf::from(config_home).join("quotabar/settings.json"));
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config/quotabar/settings.json"))
+}
+
+fn load_settings(path: &Path) -> std::io::Result<Settings> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Settings::default());
+        }
+        Err(error) => return Err(error),
+    };
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Settings path has no parent",
+        )
+    })?;
+    let parent_metadata = fs::metadata(parent)?;
+    let owner_metadata = parent
+        .parent()
+        .map(fs::metadata)
+        .transpose()?
+        .unwrap_or_else(|| parent_metadata.clone());
+    if !metadata.file_type().is_file()
+        || metadata.mode() & 0o077 != 0
+        || parent_metadata.mode() & 0o077 != 0
+        || metadata.uid() != parent_metadata.uid()
+        || parent_metadata.uid() != owner_metadata.uid()
+        || metadata.len() > 65_536
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Settings file permissions or size are invalid",
+        ));
+    }
+    let bytes = fs::read(path)?;
+    let settings: Settings = serde_json::from_slice(&bytes).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "Settings file is invalid")
+    })?;
+    settings.validate().map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "Settings file is invalid")
+    })?;
+    Ok(settings)
+}
+
+fn persist_settings(path: &Path, settings: &Settings) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Settings path has no parent",
+        )
+    })?;
+    match fs::symlink_metadata(parent) {
+        Ok(_) => {
+            let metadata = fs::symlink_metadata(parent)?;
+            let owner_metadata = parent
+                .parent()
+                .map(fs::metadata)
+                .transpose()?
+                .unwrap_or_else(|| metadata.clone());
+            if !metadata.file_type().is_dir()
+                || metadata.mode() & 0o077 != 0
+                || metadata.uid() != owner_metadata.uid()
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "Settings directory is not private",
+                ));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent)?;
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
+        Err(error) => return Err(error),
+    }
+    let parent_metadata = fs::metadata(parent)?;
+    if parent_metadata.mode() & 0o077 != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Settings directory is not private",
+        ));
+    }
+    let temp_path = parent.join(format!("settings-{}.tmp", std::process::id()));
+    let bytes = serde_json::to_vec(settings)
+        .map_err(|_| std::io::Error::other("Settings could not be serialized"))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp_path)?;
+    let write_result = (|| {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        fs::rename(&temp_path, path)?;
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    write_result
+}
+
+fn apply_settings_patch(
+    current: &Settings,
+    patch: &Value,
+    settings_path: Option<&Path>,
+) -> Result<Settings, ContractError> {
+    let mut updated = current.clone();
+    if let Some(value) = patch.get("compact").and_then(Value::as_bool) {
+        updated.compact = value;
+    }
+    if let Some(value) = patch.get("showRemaining").and_then(Value::as_bool) {
+        updated.show_remaining = value;
+    }
+    if let Some(value) = patch.get("refreshIntervalSeconds").and_then(Value::as_u64) {
+        updated.refresh_interval_seconds = value;
+    }
+    if let Some(value) = patch.get("providerOrder") {
+        updated.provider_order = serde_json::from_value(value.clone()).map_err(|_| {
+            ContractError::new(
+                "invalid_request",
+                "Settings patch contains an invalid value",
+            )
+        })?;
+    }
+    if let Some(value) = patch.get("visibleProviders") {
+        let providers: Vec<Provider> = serde_json::from_value(value.clone()).map_err(|_| {
+            ContractError::new(
+                "invalid_request",
+                "Settings patch contains an invalid value",
+            )
+        })?;
+        updated.visible_providers =
+            providers
+                .into_iter()
+                .fold(Vec::new(), |mut unique, provider| {
+                    if !unique.contains(&provider) {
+                        unique.push(provider);
+                    }
+                    unique
+                });
+    }
+    if let Some(value) = patch.get("visibleWindows") {
+        let changed =
+            serde_json::from_value::<Vec<ProviderWindowSetting>>(value.clone()).map_err(|_| {
+                ContractError::new(
+                    "invalid_request",
+                    "Settings patch contains an invalid value",
+                )
+            })?;
+        for setting in changed {
+            updated.visible_windows.retain(|existing| {
+                existing.provider != setting.provider || existing.window_id != setting.window_id
+            });
+            updated.visible_windows.push(setting);
+        }
+    }
+    if let Some(value) = patch.get("selectedModels") {
+        updated.selected_models =
+            serde_json::from_value::<Vec<ProviderModelSetting>>(value.clone()).map_err(|_| {
+                ContractError::new(
+                    "invalid_request",
+                    "Settings patch contains an invalid value",
+                )
+            })?;
+    }
+    updated.validate()?;
+    if let Some(path) = settings_path {
+        persist_settings(path, &updated)
+            .map_err(|_| ContractError::new("internal", "Settings could not be saved"))?;
+    }
+    Ok(updated)
 }
 
 /// Owns the private socket, singleton lock, and background server threads.

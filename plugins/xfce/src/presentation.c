@@ -51,18 +51,28 @@ quota_panel_usage_color_class (gdouble used_percent)
 void
 quota_panel_window_display_init (QuotaPanelWindowDisplay *display, const QuotaUsageWindow *window)
 {
+  quota_panel_window_display_init_for_mode (display, window, FALSE);
+}
+
+void
+quota_panel_window_display_init_for_mode (QuotaPanelWindowDisplay *display,
+                                          const QuotaUsageWindow *window,
+                                          gboolean show_remaining)
+{
   gdouble used_percent;
+  gdouble display_percent;
 
   g_return_if_fail (display != NULL);
   display->period_mark = quota_panel_window_mark (quota_usage_window_get_period (window),
                                                  quota_usage_window_get_label (window));
   display->usage_class = NULL;
-  display->show_bar = quota_usage_window_get_percent (window, FALSE, &used_percent);
-  display->fraction = display->show_bar ? used_percent / 100.0 : 0.0;
+  display->show_bar = quota_usage_window_get_percent (window, FALSE, &used_percent) &&
+                      quota_usage_window_get_percent (window, show_remaining, &display_percent);
+  display->fraction = display->show_bar ? display_percent / 100.0 : 0.0;
   if (display->show_bar)
     {
       display->usage_class = quota_panel_usage_color_class (used_percent);
-      display->percent_text = g_strdup_printf ("%.0f%%", used_percent);
+      display->percent_text = g_strdup_printf ("%.0f%%", display_percent);
     }
   else
     display->percent_text = g_strdup ("N/D");

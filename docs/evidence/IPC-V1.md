@@ -15,7 +15,23 @@ Requisição: `version` inteiro (atualmente `1`), `id` textual de 1 a 128 bytes 
 | `get_settings` | `{}` | objeto de configurações compartilhadas |
 | `update_settings` | patch não vazio | objeto de configurações atualizado |
 
-`update_settings` aceita somente `compact: boolean`, `showRemaining: boolean`, `visibleProviders: ["codex"|"claude"|"gemini", ...]` e `refreshIntervalSeconds: integer` entre 60 e 3600 inclusive. Campos desconhecidos, tipos incorretos, provedores repetidos (o servidor pode normalizar a lista mantendo a primeira ocorrência), e valores fora da faixa retornam `invalid_request`. `get_snapshot`, `refresh` e `get_settings` rejeitam parâmetros adicionais.
+`get_settings` retorna todas as preferências compartilhadas:
+
+```json
+{
+  "compact": false,
+  "showRemaining": false,
+  "visibleProviders": ["codex", "claude", "gemini"],
+  "providerOrder": ["codex", "claude", "gemini"],
+  "visibleWindows": [],
+  "selectedModels": [],
+  "refreshIntervalSeconds": 300
+}
+```
+
+`update_settings` aceita patches não vazios destes campos: `compact` e `showRemaining` booleanos; `visibleProviders` como lista semântica de provedores (repetições são normalizadas mantendo a primeira); `providerOrder` como permutação dos três provedores; `visibleWindows` como até 256 objetos `{ provider, windowId, visible }`; `selectedModels` como até um objeto `{ provider, model }` por provedor; e `refreshIntervalSeconds` como inteiro entre 60 e 3600 inclusive. IDs de janela não vazios têm até 128 bytes; nomes de modelo não vazios têm até 256 bytes; ambos rejeitam caracteres de controle. Atualizar `visibleWindows` aplica as chaves recebidas e preserva preferências de janelas que não aparecem no snapshot atual. Campos desconhecidos, estruturas duplicadas inválidas, tipos incorretos e valores fora da faixa retornam `invalid_request` sem alterar o estado.
+
+O daemon persiste o JSON em `$XDG_CONFIG_HOME/quotabar/settings.json`, ou `~/.config/quotabar/settings.json` quando `XDG_CONFIG_HOME` não estiver definido. O diretório próprio do QuotaBar usa modo `0700`, o arquivo usa `0600` e a gravação substitui o arquivo atomicamente. Diretórios compartilhados ou arquivos com permissões inseguras não são aceitos. `get_snapshot`, `refresh` e `get_settings` rejeitam parâmetros adicionais.
 
 Resposta de sucesso contém `version`, `id` e `result`. Erro contém `version`, `id` e `{ error: { code, message } }`. Exatamente um entre `result` e `error` é permitido. Mensagens são curtas e sanitizadas; nunca incluem caminho de credencial, token, saída bruta do provedor ou dados de conta. Códigos v1: `unsupported_version`, `method_not_found`, `invalid_request`, `invalid_response`, `invalid_data`, `unavailable`, `timeout`, `internal`.
 

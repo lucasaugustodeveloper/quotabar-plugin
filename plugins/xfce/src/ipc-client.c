@@ -10,11 +10,13 @@ typedef struct
 {
   QuotaIpcClient *client;
   gchar *method;
+  gchar *params_json;
   gchar *request_id;
   gchar *request_line;
   GSocketConnection *connection;
   GByteArray *response;
   QuotaIpcCallback callback;
+  QuotaIpcSettingsCallback settings_callback;
   gpointer user_data;
   guint timeout_source;
 } QuotaIpcRequest;
@@ -37,7 +39,8 @@ struct _QuotaIpcClient
 G_DEFINE_TYPE (QuotaIpcClient, quota_ipc_client, G_TYPE_OBJECT)
 
 static void quota_ipc_client_start (QuotaIpcClient *client, const gchar *method,
-                                    QuotaIpcCallback callback, gpointer user_data);
+                                    const gchar *params_json, QuotaIpcCallback callback,
+                                    QuotaIpcSettingsCallback settings_callback, gpointer user_data);
 
 static gboolean
 quota_ipc_request_timeout (gpointer user_data)
@@ -55,6 +58,7 @@ quota_ipc_request_free (QuotaIpcRequest *request)
   g_clear_object (&request->connection);
   g_clear_object (&request->client);
   g_free (request->method);
+  g_free (request->params_json);
   g_free (request->request_id);
   g_free (request->request_line);
   g_free (request);
@@ -114,6 +118,8 @@ quota_ipc_request_finish (QuotaIpcRequest *request, QuotaUsageSnapshot *snapshot
     }
   if (request->callback != NULL)
     request->callback (client, snapshot, error, request->user_data);
+  else if (request->settings_callback != NULL)
+    request->settings_callback (client, NULL, error, request->user_data);
   else
     quota_usage_snapshot_free (snapshot);
   g_clear_error (&error);
@@ -166,6 +172,38 @@ out:
   return valid;
 }
 
+static gchar *
+quota_ipc_response_result_json (const gchar *line, GError **error)
+{
+  JsonParser *parser = json_parser_new ();
+  JsonGenerator *generator = json_generator_new ();
+  JsonNode *root;
+  JsonObject *envelope;
+  JsonNode *result;
+  gchar *json = NULL;
+
+  if (!json_parser_load_from_data (parser, line, -1, error))
+    goto out;
+  root = json_parser_get_root (parser);
+  if (!JSON_NODE_HOLDS_OBJECT (root))
+    goto invalid;
+  envelope = json_node_get_object (root);
+  result = json_object_get_member (envelope, "result");
+  if (result == NULL || !JSON_NODE_HOLDS_OBJECT (result))
+    goto invalid;
+  json_generator_set_root (generator, result);
+  json = json_generator_to_data (generator, NULL);
+  goto out;
+
+invalid:
+  g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                       "QuotaBar daemon returned invalid settings");
+out:
+  g_object_unref (generator);
+  g_object_unref (parser);
+  return json;
+}
+
 static void
 quota_ipc_read_next (QuotaIpcRequest *request);
 
@@ -178,6 +216,7 @@ quota_ipc_read_done (GObject *source, GAsyncResult *result, gpointer user_data)
   gsize length = 0;
   const guint8 *data = bytes == NULL ? NULL : g_bytes_get_data (bytes, &length);
   QuotaUsageSnapshot *snapshot = NULL;
+  gchar *settings_json = NULL;
   guint8 *newline;
 
   if (bytes == NULL)
@@ -204,11 +243,23 @@ quota_ipc_read_done (GObject *source, GAsyncResult *result, gpointer user_data)
         {
           g_byte_array_append (request->response, data, (guint) (newline - data));
           line = g_strndup ((const gchar *) request->response->data, request->response->len);
-          if (quota_ipc_response_is_valid (request, line, &error) && g_str_equal (request->method, "get_snapshot"))
-            snapshot = quota_usage_snapshot_parse (line, &error);
+          if (quota_ipc_response_is_valid (request, line, &error))
+            {
+              if (g_str_equal (request->method, "get_snapshot"))
+                snapshot = quota_usage_snapshot_parse (line, &error);
+              else if (g_str_equal (request->method, "get_settings") ||
+                       g_str_equal (request->method, "update_settings"))
+                settings_json = quota_ipc_response_result_json (line, &error);
+            }
           g_free (line);
         }
       g_bytes_unref (bytes);
+      if (request->settings_callback != NULL)
+        {
+          request->settings_callback (request->client, settings_json, error, request->user_data);
+          request->settings_callback = NULL;
+        }
+      g_free (settings_json);
       quota_ipc_request_finish (request, snapshot, error);
       return;
     }
@@ -270,7 +321,8 @@ quota_ipc_connect_done (GObject *source, GAsyncResult *result, gpointer user_dat
 
 static void
 quota_ipc_client_start (QuotaIpcClient *client, const gchar *method,
-                        QuotaIpcCallback callback, gpointer user_data)
+                        const gchar *params_json, QuotaIpcCallback callback,
+                        QuotaIpcSettingsCallback settings_callback, gpointer user_data)
 {
   QuotaIpcRequest *request;
   GSocketClient *socket_client;
@@ -279,7 +331,10 @@ quota_ipc_client_start (QuotaIpcClient *client, const gchar *method,
   if (client->in_flight)
     {
       GError *error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_PENDING, "A QuotaBar request is already in progress");
-      callback (client, NULL, error, user_data);
+      if (settings_callback != NULL)
+        settings_callback (client, NULL, error, user_data);
+      else if (callback != NULL)
+        callback (client, NULL, error, user_data);
       g_error_free (error);
       return;
     }
@@ -288,11 +343,13 @@ quota_ipc_client_start (QuotaIpcClient *client, const gchar *method,
   request = g_new0 (QuotaIpcRequest, 1);
   request->client = g_object_ref (client);
   request->method = g_strdup (method);
+  request->params_json = g_strdup (params_json == NULL ? "{}" : params_json);
   request->request_id = g_strdup_printf ("xfce-%" G_GUINT64_FORMAT, ++client->sequence);
-  request->request_line = g_strdup_printf ("{\"version\":1,\"id\":\"%s\",\"method\":\"%s\",\"params\":{}}\n",
-                                           request->request_id, method);
+  request->request_line = g_strdup_printf ("{\"version\":1,\"id\":\"%s\",\"method\":\"%s\",\"params\":%s}\n",
+                                           request->request_id, method, request->params_json);
   request->response = g_byte_array_new ();
   request->callback = callback;
+  request->settings_callback = settings_callback;
   request->user_data = user_data;
   client->active_request = request;
   request->timeout_source = g_timeout_add_seconds (5, quota_ipc_request_timeout, request);
@@ -310,7 +367,7 @@ quota_ipc_client_request_snapshot (QuotaIpcClient *client, QuotaIpcCallback call
 {
   g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
   g_return_if_fail (callback != NULL);
-  quota_ipc_client_start (client, "get_snapshot", callback, user_data);
+  quota_ipc_client_start (client, "get_snapshot", "{}", callback, NULL, user_data);
 }
 
 void
@@ -318,7 +375,41 @@ quota_ipc_client_request_refresh (QuotaIpcClient *client, QuotaIpcCallback callb
 {
   g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
   g_return_if_fail (callback != NULL);
-  quota_ipc_client_start (client, "refresh", callback, user_data);
+  quota_ipc_client_start (client, "refresh", "{}", callback, NULL, user_data);
+}
+
+void
+quota_ipc_client_request_settings (QuotaIpcClient *client,
+                                   QuotaIpcSettingsCallback callback,
+                                   gpointer user_data)
+{
+  g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
+  g_return_if_fail (callback != NULL);
+  quota_ipc_client_start (client, "get_settings", "{}", NULL, callback, user_data);
+}
+
+void
+quota_ipc_client_update_settings (QuotaIpcClient *client, const gchar *patch_json,
+                                  QuotaIpcSettingsCallback callback, gpointer user_data)
+{
+  JsonParser *parser;
+  GError *error = NULL;
+  g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
+  g_return_if_fail (patch_json != NULL && callback != NULL);
+  parser = json_parser_new ();
+  if (!json_parser_load_from_data (parser, patch_json, -1, &error) ||
+      !JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+    {
+      if (error == NULL)
+        error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                                     "Settings patch must be a JSON object");
+      callback (client, NULL, error, user_data);
+      g_error_free (error);
+      g_object_unref (parser);
+      return;
+    }
+  g_object_unref (parser);
+  quota_ipc_client_start (client, "update_settings", patch_json, NULL, callback, user_data);
 }
 
 void
@@ -328,6 +419,7 @@ quota_ipc_client_cancel (QuotaIpcClient *client)
   if (client->active_request != NULL)
     {
       client->active_request->callback = NULL;
+      client->active_request->settings_callback = NULL;
       client->active_request->user_data = NULL;
     }
   g_cancellable_cancel (client->cancellable);

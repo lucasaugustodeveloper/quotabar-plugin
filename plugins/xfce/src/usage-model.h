@@ -37,6 +37,7 @@ const QuotaUsageWindow *quota_provider_usage_get_window (const QuotaProviderUsag
 const gchar *quota_usage_window_get_id (const QuotaUsageWindow *window);
 const gchar *quota_usage_window_get_label (const QuotaUsageWindow *window);
 const gchar *quota_usage_window_get_period (const QuotaUsageWindow *window);
+const gchar *quota_usage_window_get_model (const QuotaUsageWindow *window);
 const gchar *quota_usage_window_get_resets_at (const QuotaUsageWindow *window);
 gboolean quota_usage_window_get_percent (const QuotaUsageWindow *window,
                                          gboolean remaining,
