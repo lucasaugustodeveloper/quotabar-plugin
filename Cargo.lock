@@ -58,6 +58,7 @@ name = "quotabar-providers"
 version = "0.1.0"
 dependencies = [
  "quotabar-core",
+ "serde_json",
 ]
 
 [[package]]

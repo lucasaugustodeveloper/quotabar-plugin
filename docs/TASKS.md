@@ -22,12 +22,13 @@
   - [x] T03.4 — Definir regras de null/N/D, timestamps UTC, percentuais e identidade de cotas compartilhadas.
   - [x] T03.5 — Criar fixtures sanitizadas cobrindo sucesso, campos ausentes, erro e dados desatualizados.
 - [ ] T04 — Adapter Codex app-server e adapters CLI independentes para Claude/Gemini (T02, T03). Aceite: normalização e falhas isoladas.
-  - [ ] T04.1 — Implementar a interface comum de adapter e registro por provedor/fonte.
-  - [ ] T04.2 — Implementar adapter Codex via app-server conforme evidências de T01, preservando apenas campos reais da resposta.
+  - [x] T04.1 — Implementar a interface comum de adapter e registro por provedor/fonte.
+  - [x] T04.2 — Implementar adapter Codex via app-server conforme evidências de T01, preservando apenas campos reais da resposta.
   - [ ] T04.3 — Implementar adapter autorizado e independente para Claude Code conforme evidências de T01.
   - [ ] T04.4 — Implementar adapter autorizado e independente para Gemini CLI conforme evidências de T01.
-  - [ ] T04.5 — Normalizar resultados para o contrato sem inferir cotas, períodos, modelos ou resets ausentes.
-  - [ ] T04.6 — Isolar timeout, saída inválida, falha e ausência de autenticação por provedor; nunca registrar segredos.
+  - [x] T04.5 — Normalizar resultados para o contrato sem inferir cotas, períodos, modelos ou resets ausentes.
+  - [x] T04.6 — Isolar timeout, saída inválida, falha e ausência de autenticação por provedor; nunca registrar segredos.
+  Progresso: timeout, saída inválida, falhas genéricas e autenticação ausente do Codex são convertidos em estados/erros sanitizados; mensagens brutas, dados e stderr não são expostos. Testes verificam que a falha de um adapter não impede os demais. Claude e Gemini retornam indisponível sem invocar comandos interativos; T01 não confirmou interface não interativa autorizada.
 - [ ] T05 — Scheduler, cache e backoff (T04). Aceite: sem sobreposição, último sucesso preservado, estado stale e respeito a rate limits.
   - [ ] T05.1 — Agendar atualizações configuráveis, com cinco minutos como padrão, sem consultas sobrepostas por fonte.
   - [ ] T05.2 — Manter último snapshot válido separado do estado/erro da consulta mais recente.
