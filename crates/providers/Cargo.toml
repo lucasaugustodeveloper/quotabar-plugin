@@ -1,0 +1,10 @@
+[package]
+name = "quotabar-providers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+quotabar-core = { path = "../core" }
+
+[lints]
+workspace = true

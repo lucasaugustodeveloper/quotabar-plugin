@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = [
+    "apps/daemon",
+    "apps/cli",
+    "crates/core",
+    "crates/providers",
+    "crates/credentials",
+    "crates/platform",
+]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"

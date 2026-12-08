@@ -1,0 +1,14 @@
+{
+  "name": "quotabar-workspace",
+  "private": true,
+  "packageManager": "pnpm@11.13.1",
+  "engines": {
+    "node": ">=26.8.0 <27"
+  },
+  "scripts": {
+    "build": "cargo build --workspace && pnpm --filter @quotabar/desktop build",
+    "lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm --filter @quotabar/desktop lint",
+    "typecheck": "pnpm --filter @quotabar/desktop typecheck",
+    "test": "python3 tests/t02_scaffold_smoke.py && cargo test --workspace && pnpm --filter @quotabar/desktop test"
+  }
+}

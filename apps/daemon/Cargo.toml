@@ -1,0 +1,10 @@
+[package]
+name = "quotabar-daemon"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+quotabar-core = { path = "../../crates/core" }
+
+[lints]
+workspace = true

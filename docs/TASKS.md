@@ -10,11 +10,11 @@
 
   Evidências e pendências: [docs/evidence/T01-SPIKE.md](evidence/T01-SPIKE.md). T01.6 permanece aberta até prova visual em XFCE real; T01.7 fica aberta até fechar essa limitação.
 - [ ] T02 — Workspace Rust, C/Meson e frontend opcional (T01). Aceite: builds locais e checks passam.
-  - [ ] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
-  - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE.
-  - [ ] T02.3 — Preparar estrutura do frontend Tauri/React/TypeScript como componente opcional.
-  - [ ] T02.4 — Configurar formatadores, linters e comandos de build/teste coerentes com a stack aprovada.
-  - [ ] T02.5 — Documentar comandos locais de build e dependências nativas confirmadas no T01.
+  - [x] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
+  - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE. Estrutura e compilação C com GTK/XFCE estão prontas; falta validar `meson setup/compile/test` porque Meson não está instalado no ambiente.
+  - [x] T02.3 — Preparar estrutura do frontend Tauri/React/TypeScript como componente opcional.
+  - [x] T02.4 — Configurar formatadores, linters e comandos de build/teste coerentes com a stack aprovada.
+  - [x] T02.5 — Documentar comandos locais de build e dependências nativas confirmadas no T01.
 - [ ] T03 — Contratos, IPC v1 e fixtures sanitizadas (T01). Aceite: schema, campos opcionais, versão, erros e limites de mensagens definidos.
   - [ ] T03.1 — Definir schema versionado para requisições, respostas, erros, ProviderUsage e UsageWindow.
   - [ ] T03.2 — Especificar métodos `get_snapshot`, `refresh`, `get_settings` e `update_settings`, incluindo validação e opções aceitas.
