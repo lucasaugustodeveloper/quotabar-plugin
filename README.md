@@ -26,6 +26,16 @@ meson compile -C build/xfce
 meson test -C build/xfce
 ```
 
+Para iniciar o daemon no ambiente de sessão atual e consultar o snapshot pelo terminal:
+
+```sh
+cargo run -p quotabar-daemon
+cargo run -p quotabar-cli -- status
+cargo run -p quotabar-cli -- refresh
+```
+
+O daemon usa `$XDG_RUNTIME_DIR/quotabar/`; exige o diretório de runtime existente, privado e pertencente ao usuário atual. O daemon roda sem clientes de UI e deve ser iniciado pelo supervisor da sessão; a configuração de autostart será tratada em T13. O comando de diagnóstico não inicia processos automaticamente.
+
 O setup Meson falha explicitamente se `gtk+-3.0` ou `libxfce4panel-2.0` não estiver disponível no `pkg-config`. O build Tauri completo também requer as dependências nativas listadas na documentação oficial do Tauri para a distribuição local; o dashboard segue opcional e não é dependência do daemon nem do plugin.
 
 ## Interfaces

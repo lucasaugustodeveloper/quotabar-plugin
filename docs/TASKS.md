@@ -35,14 +35,14 @@
   - [x] T05.3 — Aplicar backoff exponencial com jitter e respeitar o maior prazo entre backoff e dica opcional de rate limit.
   - [x] T05.4 — Marcar snapshots stale por idade, falha ou reset expirado; consultar após expiração sem alterar a cota até um novo sucesso.
   - [x] T05.5 — Cobrir concorrência, cache, recuperação, backoff, rate limit, stale e expiração com relógio explícito e adapters simulados.
-- [ ] T06 — Daemon Rust e CLI de diagnóstico (T03, T05). Aceite: socket privado, instância única, snapshots, refresh e reconexão; sem segredos.
-  - [ ] T06.1 — Criar socket Unix sob `$XDG_RUNTIME_DIR/quotabar/` com diretório 0700 e socket 0600.
-  - [ ] T06.2 — Validar runtime dir e falhar de forma segura quando permissões/caminho não forem válidos.
-  - [ ] T06.3 — Implementar servidor IPC v1 com validação de esquema, limites, timeouts e erros sanitizados.
-  - [ ] T06.4 — Garantir uma instância por usuário e definir inicialização sob demanda/supervisão conforme evidência do spike.
-  - [ ] T06.5 — Expor snapshots e atualização manual usando scheduler/cache compartilhados.
-  - [ ] T06.6 — Implementar CLI de diagnóstico que mostre estado e proveniência sem expor credenciais.
-  - [ ] T06.7 — Verificar reconexão após reinício do daemon e operação contínua sem clientes de UI.
+- [x] T06 — Daemon Rust e CLI de diagnóstico (T03, T05). Aceite: socket privado, instância única, snapshots, refresh e reconexão; sem segredos. Implementado em `apps/daemon` e `apps/cli`; `cargo test --workspace` passou.
+  - [x] T06.1 — Criar socket Unix sob `$XDG_RUNTIME_DIR/quotabar/` com diretório 0700 e socket 0600.
+  - [x] T06.2 — Validar runtime dir e falhar de forma segura quando permissões/caminho não forem válidos.
+  - [x] T06.3 — Implementar servidor IPC v1 com validação de esquema, limites, timeouts e erros sanitizados.
+  - [x] T06.4 — Garantir uma instância por usuário e definir inicialização sob demanda/supervisão conforme evidência do spike. O daemon é iniciado pelo supervisor da sessão; autostart será tratado em T13. Socket bind atômico impede duplicatas e socket abandonado é recuperado após validar tipo, proprietário e modo.
+  - [x] T06.5 — Expor snapshots e atualização manual usando scheduler/cache compartilhados. A atualização manual ignora o intervalo periódico, respeitando backoff/rate limit e consultas em andamento.
+  - [x] T06.6 — Implementar CLI de diagnóstico que mostre estado e proveniência sem expor credenciais.
+  - [x] T06.7 — Verificar reconexão após reinício do daemon e operação contínua sem clientes de UI. Testes cobrem desconexão/reinício; o daemon mantém scheduler próprio sem depender de cliente.
 - [ ] T07 — Plugin XFCE nativo (T02, T06). Aceite: logo, S/D e W, barras e percentuais sempre visíveis, orientação/tamanho, N/D, tooltip, menu e ciclo de vida seguro.
   - [ ] T07.1 — Registrar o plugin para instalação e inclusão pelo menu de itens do painel XFCE.
   - [ ] T07.2 — Implementar cliente IPC assíncrono sem bloquear o loop principal GTK.

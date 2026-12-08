@@ -116,7 +116,13 @@ fn defaults_to_five_minutes_and_keeps_last_success_separate_from_latest_failure(
         Ok(usage(34.0)),
     ]));
     let calls = adapter.calls.clone();
-    let scheduler = ProviderScheduler::new(vec![adapter.clone()], SchedulerConfig::default());
+    let scheduler = ProviderScheduler::new(
+        vec![adapter.clone()],
+        SchedulerConfig {
+            jitter_fraction: 0.0,
+            ..SchedulerConfig::default()
+        },
+    );
 
     assert_eq!(
         SchedulerConfig::default().refresh_interval,
@@ -144,6 +150,43 @@ fn defaults_to_five_minutes_and_keeps_last_success_separate_from_latest_failure(
     assert_eq!(recovered.latest_error, None);
     assert!(!recovered.stale);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[test]
+fn manual_refresh_bypasses_interval_but_respects_a_scheduled_retry() {
+    let now = Instant::now();
+    let adapter = Arc::new(FakeAdapter::new([
+        Ok(usage(32.0)),
+        Ok(usage(33.0)),
+        Err(failure("rate_limited", Some(Duration::from_secs(45)))),
+        Ok(usage(34.0)),
+    ]));
+    let calls = adapter.calls.clone();
+    let scheduler = ProviderScheduler::new(vec![adapter], test_config());
+
+    scheduler.refresh_due_at(now, "2026-12-08T12:00:00Z");
+    scheduler.refresh_now_at(now + Duration::from_secs(1), "2026-12-08T12:00:01Z");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    scheduler.refresh_now_at(now + Duration::from_secs(2), "2026-12-08T12:00:02Z");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    scheduler.refresh_now_at(now + Duration::from_secs(3), "2026-12-08T12:00:03Z");
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    scheduler.refresh_now_at(now + Duration::from_secs(47), "2026-12-08T12:00:47Z");
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    let snapshot = scheduler
+        .snapshot_at(
+            Provider::Codex,
+            Source::Cli,
+            now + Duration::from_secs(47),
+            "2026-12-08T12:00:47Z",
+        )
+        .unwrap();
+    assert_eq!(
+        snapshot.last_success.unwrap().windows[0].used_percent,
+        Some(34.0)
+    );
 }
 
 #[test]

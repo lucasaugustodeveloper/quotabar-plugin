@@ -154,9 +154,25 @@ impl ProviderScheduler {
         self.refresh_due_at(now, &wall_now);
     }
 
+    /// Immediately refreshes adapters whose retry/backoff period has elapsed.
+    pub fn refresh_now(&self) {
+        let wall_now = system_utc_timestamp();
+        self.refresh_now_at(Instant::now(), &wall_now);
+    }
+
     /// Testable form of `refresh_due` with an explicit wall clock for reset
     /// expiry checks; timestamps must be UTC RFC 3339 in the contract format.
     pub fn refresh_due_at(&self, now: Instant, wall_now: &str) {
+        self.refresh_at(now, wall_now, false);
+    }
+
+    /// Manual refresh that bypasses the regular interval but preserves retry
+    /// delays and the in-flight guard.
+    pub fn refresh_now_at(&self, now: Instant, wall_now: &str) {
+        self.refresh_at(now, wall_now, true);
+    }
+
+    fn refresh_at(&self, now: Instant, wall_now: &str, force: bool) {
         if validate_utc_timestamp(wall_now).is_err() {
             return;
         }
@@ -184,7 +200,8 @@ impl ProviderScheduler {
                     let due = if let Some(retry_at) = entry.next_attempt_at {
                         now >= retry_at
                     } else {
-                        reset_expired
+                        force
+                            || reset_expired
                             || entry
                                 .last_success_at
                                 .is_none_or(|last| now >= last + self.config.refresh_interval)
@@ -404,6 +421,13 @@ impl AdapterRegistry {
                 Err(error) => failure_usage(adapter.provider(), adapter.source(), error),
             })
             .collect()
+    }
+
+    /// Moves the registered adapters into the shared scheduler used by the daemon.
+    #[must_use]
+    pub fn into_scheduler(self, config: SchedulerConfig) -> ProviderScheduler {
+        let adapters = self.adapters.into_iter().map(Arc::from).collect();
+        ProviderScheduler::new(adapters, config)
     }
 }
 

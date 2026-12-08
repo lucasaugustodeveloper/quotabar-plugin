@@ -28,6 +28,8 @@ name = "quotabar-cli"
 version = "0.1.0"
 dependencies = [
  "quotabar-core",
+ "quotabar-daemon",
+ "serde_json",
 ]
 
 [[package]]
@@ -47,6 +49,8 @@ name = "quotabar-daemon"
 version = "0.1.0"
 dependencies = [
  "quotabar-core",
+ "quotabar-providers",
+ "serde_json",
 ]
 
 [[package]]

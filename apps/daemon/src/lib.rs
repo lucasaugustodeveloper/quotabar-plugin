@@ -1,0 +1,445 @@
+//! Local Unix-socket daemon and IPC client for `QuotaBar`.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use quotabar_core::contract::{
+    ContractError, IPC_VERSION, IpcRequest, IpcResponse, MAX_MESSAGE_BYTES, ProviderStatus,
+    ProviderUsage, REQUEST_TIMEOUT_MILLIS, RefreshResult, Settings, SnapshotResult, Source,
+};
+use quotabar_providers::{ProviderScheduler, SchedulerConfig};
+use serde_json::Value;
+
+const SOCKET_NAME: &str = "daemon.sock";
+const REFRESH_TICK: Duration = Duration::from_mins(5);
+
+/// Shared cache and settings used by IPC requests and background refreshes.
+pub struct DaemonState {
+    scheduler: Arc<ProviderScheduler>,
+    settings: Mutex<Settings>,
+    refresh_started: Mutex<Option<Instant>>,
+}
+
+impl DaemonState {
+    #[must_use]
+    pub fn new(scheduler: Arc<ProviderScheduler>) -> Self {
+        Self {
+            scheduler,
+            settings: Mutex::new(Settings {
+                compact: false,
+                show_remaining: false,
+                visible_providers: vec![
+                    quotabar_core::contract::Provider::Codex,
+                    quotabar_core::contract::Provider::Claude,
+                    quotabar_core::contract::Provider::Gemini,
+                ],
+                refresh_interval_seconds: 300,
+            }),
+            refresh_started: Mutex::new(None),
+        }
+    }
+
+    fn request_refresh(self: &Arc<Self>, manual: bool) {
+        let mut started = self
+            .refresh_started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if started.is_some_and(|last| last.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        *started = Some(Instant::now());
+        let scheduler = Arc::clone(&self.scheduler);
+        let _ = thread::Builder::new()
+            .name("quotabar-refresh".into())
+            .spawn(move || {
+                if manual {
+                    scheduler.refresh_now();
+                } else {
+                    scheduler.refresh_due(Instant::now());
+                }
+            });
+    }
+
+    fn snapshot(&self) -> SnapshotResult {
+        let now = Instant::now();
+        let providers = [
+            quotabar_core::contract::Provider::Codex,
+            quotabar_core::contract::Provider::Claude,
+            quotabar_core::contract::Provider::Gemini,
+        ]
+        .into_iter()
+        .filter_map(|provider| {
+            self.scheduler
+                .snapshot(provider, quotabar_core::contract::Source::Cli, now)
+                .and_then(|snapshot| {
+                    let stale = snapshot.stale;
+                    match snapshot.last_success {
+                        Some(mut usage) => {
+                            if let Some(error) = snapshot.latest_error {
+                                usage.status = ProviderStatus::Error;
+                                usage.error = Some(error);
+                            }
+                            Some((usage, stale))
+                        }
+                        None => snapshot.latest_error.map(|error| {
+                            (
+                                ProviderUsage {
+                                    provider,
+                                    source: Source::Cli,
+                                    status: ProviderStatus::Error,
+                                    plan: None,
+                                    account: None,
+                                    windows: Vec::new(),
+                                    updated_at: None,
+                                    error: Some(error),
+                                },
+                                true,
+                            )
+                        }),
+                    }
+                })
+        })
+        .collect::<Vec<_>>();
+        SnapshotResult {
+            updated_at: providers
+                .iter()
+                .filter_map(|(usage, _)| usage.updated_at.as_deref())
+                .max()
+                .map(str::to_owned),
+            stale: Some(providers.iter().any(|(_, stale)| *stale)),
+            providers: providers.into_iter().map(|(usage, _)| usage).collect(),
+        }
+    }
+
+    fn dispatch(self: &Arc<Self>, request: &IpcRequest) -> IpcResponse {
+        let id = request.id.clone();
+        if let Err(error) = request.validate() {
+            return error_response(id, error);
+        }
+        let result = match request.method.as_str() {
+            "get_snapshot" => serde_json::to_value(self.snapshot()),
+            "refresh" => {
+                self.request_refresh(true);
+                serde_json::to_value(RefreshResult { accepted: true })
+            }
+            "get_settings" => serde_json::to_value(
+                self.settings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
+            "update_settings" => {
+                let mut settings = self
+                    .settings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(value) = request.params.get("compact").and_then(Value::as_bool) {
+                    settings.compact = value;
+                }
+                if let Some(value) = request.params.get("showRemaining").and_then(Value::as_bool) {
+                    settings.show_remaining = value;
+                }
+                if let Some(value) = request
+                    .params
+                    .get("refreshIntervalSeconds")
+                    .and_then(Value::as_u64)
+                {
+                    settings.refresh_interval_seconds = value;
+                }
+                if let Some(value) = request
+                    .params
+                    .get("visibleProviders")
+                    .and_then(Value::as_array)
+                {
+                    settings.visible_providers = value
+                        .iter()
+                        .filter_map(|provider| match provider.as_str() {
+                            Some("codex") => Some(quotabar_core::contract::Provider::Codex),
+                            Some("claude") => Some(quotabar_core::contract::Provider::Claude),
+                            Some("gemini") => Some(quotabar_core::contract::Provider::Gemini),
+                            _ => None,
+                        })
+                        .fold(Vec::new(), |mut unique, provider| {
+                            if !unique.contains(&provider) {
+                                unique.push(provider);
+                            }
+                            unique
+                        });
+                }
+                serde_json::to_value(settings.clone())
+            }
+            _ => unreachable!("validated IPC method"),
+        };
+        match result {
+            Ok(result) => IpcResponse {
+                version: IPC_VERSION,
+                id,
+                result: Some(result),
+                error: None,
+            },
+            Err(_) => error_response(
+                id,
+                ContractError::new("internal", "Daemon could not create a response"),
+            ),
+        }
+    }
+}
+
+/// Owns the private socket, singleton lock, and background server threads.
+pub struct DaemonServer {
+    socket_path: PathBuf,
+    stop: Arc<AtomicBool>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl DaemonServer {
+    /// Starts the local daemon and reserves its per-user socket.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the runtime directory is invalid, another daemon
+    /// owns the socket, or the socket/server threads cannot be created.
+    pub fn start(runtime_dir: &Path, state: &Arc<DaemonState>) -> std::io::Result<Self> {
+        validate_runtime_dir(runtime_dir)?;
+        let app_dir = runtime_dir.join("quotabar");
+        match fs::create_dir(&app_dir) {
+            Ok(()) => fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                validate_private_directory(&app_dir)?;
+            }
+            Err(error) => return Err(error),
+        }
+        validate_private_directory(&app_dir)?;
+
+        let socket_path = app_dir.join(SOCKET_NAME);
+        remove_abandoned_socket(&socket_path)?;
+        let listener = UnixListener::bind(&socket_path)?;
+        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_stop = Arc::clone(&stop);
+        let server_state = Arc::clone(state);
+        let server_thread =
+            thread::Builder::new()
+                .name("quotabar-ipc".into())
+                .spawn(move || {
+                    while !server_stop.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                let _ = stream.set_read_timeout(Some(Duration::from_millis(
+                                    REQUEST_TIMEOUT_MILLIS,
+                                )));
+                                let _ = stream.set_write_timeout(Some(Duration::from_millis(
+                                    REQUEST_TIMEOUT_MILLIS,
+                                )));
+                                handle_connection(stream, &server_state);
+                            }
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => thread::sleep(Duration::from_millis(50)),
+                        }
+                    }
+                })?;
+        let refresh_stop = Arc::clone(&stop);
+        let refresh_state = Arc::clone(state);
+        let refresh_thread = thread::Builder::new()
+            .name("quotabar-scheduler".into())
+            .spawn(move || {
+                refresh_state.request_refresh(false);
+                while !refresh_stop.load(Ordering::Relaxed) {
+                    thread::park_timeout(REFRESH_TICK);
+                    if !refresh_stop.load(Ordering::Relaxed) {
+                        refresh_state.request_refresh(false);
+                    }
+                }
+            })?;
+
+        Ok(Self {
+            socket_path,
+            stop,
+            threads: vec![server_thread, refresh_thread],
+        })
+    }
+
+    #[must_use]
+    pub fn socket_path(&self) -> &Path {
+        &self.socket_path
+    }
+}
+
+impl Drop for DaemonServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = UnixStream::connect(&self.socket_path);
+        for handle in &self.threads {
+            handle.thread().unpark();
+        }
+        for handle in self.threads.drain(..) {
+            let _ = handle.join();
+        }
+        let _ = fs::remove_file(&self.socket_path);
+    }
+}
+
+/// Sends one validated IPC request and returns its matching response.
+///
+/// # Errors
+///
+/// Returns an error on connection, I/O, framing, JSON, version, or response-id
+/// validation failures.
+pub fn ipc_request(socket_path: &Path, request: &IpcRequest) -> std::io::Result<IpcResponse> {
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.set_read_timeout(Some(Duration::from_millis(REQUEST_TIMEOUT_MILLIS)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(REQUEST_TIMEOUT_MILLIS)))?;
+    serde_json::to_writer(&mut stream, &request).map_err(std::io::Error::other)?;
+    stream.write_all(b"\n")?;
+    let reader = BufReader::new(stream);
+    let mut line = Vec::new();
+    reader
+        .take((MAX_MESSAGE_BYTES + 1) as u64)
+        .read_until(b'\n', &mut line)?;
+    if line.len() > MAX_MESSAGE_BYTES || line.last() != Some(&b'\n') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Invalid IPC response frame",
+        ));
+    }
+    let response: IpcResponse =
+        serde_json::from_slice(&line[..line.len() - 1]).map_err(std::io::Error::other)?;
+    response.validate().map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, "Invalid IPC response")
+    })?;
+    if response.id != request.id {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "IPC response id did not match",
+        ));
+    }
+    Ok(response)
+}
+
+fn handle_connection(stream: UnixStream, state: &Arc<DaemonState>) {
+    let mut reader = BufReader::new(stream);
+    loop {
+        let mut frame = Vec::new();
+        match reader
+            .by_ref()
+            .take((MAX_MESSAGE_BYTES + 2) as u64)
+            .read_until(b'\n', &mut frame)
+        {
+            Ok(0) => return,
+            Ok(size)
+                if (2..=MAX_MESSAGE_BYTES + 1).contains(&size) && frame.last() == Some(&b'\n') => {}
+            _ => return,
+        }
+        if frame.last() == Some(&b'\n') {
+            frame.pop();
+        }
+        if frame.last() == Some(&b'\r') {
+            frame.pop();
+        }
+        let request: IpcRequest = match serde_json::from_slice(&frame) {
+            Ok(request) => request,
+            Err(_) => return,
+        };
+        let response = state.dispatch(&request);
+        let Ok(mut encoded) = serde_json::to_vec(&response) else {
+            return;
+        };
+        encoded.push(b'\n');
+        let stream = reader.get_mut();
+        if stream.write_all(&encoded).is_err() {
+            return;
+        }
+    }
+}
+
+fn validate_runtime_dir(path: &Path) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    let current_uid = fs::metadata("/proc/self")?.uid();
+    if !metadata.file_type().is_dir()
+        || metadata.uid() != current_uid
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Runtime directory is not private and owned by the current user",
+        ));
+    }
+    Ok(())
+}
+
+fn remove_abandoned_socket(path: &Path) -> std::io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let current_uid = fs::metadata("/proc/self")?.uid();
+    if !metadata.file_type().is_socket()
+        || metadata.uid() != current_uid
+        || metadata.mode() & 0o777 != 0o600
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "Existing daemon socket is not a private QuotaBar socket",
+        ));
+    }
+    match UnixStream::connect(path) {
+        Ok(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "QuotaBar daemon is already running",
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            fs::remove_file(path)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn validate_private_directory(path: &Path) -> std::io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    let current_uid = fs::metadata("/proc/self")?.uid();
+    if !metadata.file_type().is_dir()
+        || metadata.uid() != current_uid
+        || metadata.mode() & 0o777 != 0o700
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "QuotaBar runtime directory must be owned by the current user with mode 0700",
+        ));
+    }
+    Ok(())
+}
+
+fn error_response(id: String, error: ContractError) -> IpcResponse {
+    IpcResponse {
+        version: IPC_VERSION,
+        id,
+        result: None,
+        error: Some(error),
+    }
+}
+
+/// Default scheduler for the daemon's configured provider adapters.
+#[must_use]
+pub fn default_scheduler() -> Arc<ProviderScheduler> {
+    Arc::new(
+        quotabar_providers::AdapterRegistry::default().into_scheduler(SchedulerConfig::default()),
+    )
+}
