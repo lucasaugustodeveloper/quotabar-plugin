@@ -1,12 +1,14 @@
 # Backlog revisado
 - [ ] T01 — Spike CLI e plugin XFCE (primeira tarefa; sem dependências). Registrar versões, campos reais/ausentes, ABI GTK/libxfce4panel e prova de indicadores sempre visíveis; GenMon é opcional. Sem segredos em artefatos.
-  - [ ] T01.1 — Consultar documentação do Codex app-server e registrar versão e suporte Linux observado.
-  - [ ] T01.2 — Verificar `codex app-server --help`, protocolo e método `account/rateLimits/read`; registrar compatibilidade e formato disponível sem presumir campos.
-  - [ ] T01.3 — Com sessão Codex já autenticada, consultar o app-server; investigar separadamente as fontes autorizadas de Claude Code e Gemini CLI. Registrar campos presentes/ausentes, unidades, timestamps e erros.
-  - [ ] T01.4 — Sanitizar qualquer fixture e verificar que não contém credenciais, identificadores privados ou dados de conta.
-  - [ ] T01.5 — Verificar dependências, ABI e versão do GTK3/libxfce4panel disponíveis no ambiente XFCE alvo.
+  - [x] T01.1 — Consultar documentação do Codex app-server e registrar versão e suporte Linux observado.
+  - [x] T01.2 — Verificar `codex app-server --help`, protocolo e método `account/rateLimits/read`; registrar compatibilidade e formato disponível sem presumir campos.
+  - [x] T01.3 — Com sessão Codex já autenticada, consultar o app-server; investigar separadamente as fontes autorizadas de Claude Code e Gemini CLI. Registrar campos presentes/ausentes, unidades, timestamps e erros.
+  - [x] T01.4 — Sanitizar qualquer fixture e verificar que não contém credenciais, identificadores privados ou dados de conta.
+  - [x] T01.5 — Verificar dependências, ABI e versão do GTK3/libxfce4panel disponíveis no ambiente XFCE alvo.
   - [ ] T01.6 — Provar que o painel consegue exibir indicadores de uso sempre visíveis; avaliar GenMon apenas como comparação opcional.
-  - [ ] T01.7 — Registrar limitações, evidências, versões e decisão de viabilidade para orientar T02–T04.
+  - [x] T01.7 — Registrar limitações, evidências, versões e decisão de viabilidade para orientar T02–T04.
+
+  Evidências e pendências: [docs/T01-SPIKE.md](T01-SPIKE.md). T01.6 permanece aberta até prova visual em XFCE real; T01.7 fica aberta até fechar essa limitação.
 - [ ] T02 — Workspace Rust, C/Meson e frontend opcional (T01). Aceite: builds locais e checks passam.
   - [ ] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
   - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE.

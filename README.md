@@ -2,7 +2,7 @@
 Monitor local de cotas de IA com plugin nativo do painel XFCE como interface principal e dashboard opcional. Linux/XFCE primeiro, arquitetura portátil. CLI primeiro (Codex, Claude Code, Gemini CLI);
 
 ## Estado
-Documentação inicial; nenhum código implementado. Comece por AGENTS.md e docs/TASKS.md. Valide os provedores, o plugin GTK3 e o IPC local antes de implementar a interface completa.
+Spike T01 em andamento: testes de protocolo Codex com saída sanitizada e compilação/ABI GTK3/libxfce4panel preparados. O teste visual em painel XFCE real continua pendente; daemon, plugin e dashboard ainda não foram implementados.
 
 ## Desenvolvimento previsto
 Rust estável, Cargo, Node.js 26.14.0 LTS, pnpm, Tauri 2 (dashboard), compilador C, GTK3, libxfce4panel, Meson, Ninja, pkg-config e dependências nativas da distribuição. Consulte https://v2.tauri.app/start/prerequisites/ para instalação. Não instale dependências globais automaticamente.
