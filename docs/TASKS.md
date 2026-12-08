@@ -11,7 +11,7 @@
   Evidências e pendências: [docs/evidence/T01-SPIKE.md](evidence/T01-SPIKE.md). T01.6 permanece aberta até prova visual em XFCE real; T01.7 fica aberta até fechar essa limitação.
 - [ ] T02 — Workspace Rust, C/Meson e frontend opcional (T01). Aceite: builds locais e checks passam.
   - [x] T02.1 — Definir e criar workspace Cargo e estrutura inicial do daemon, CLI e crates compartilhadas.
-  - [ ] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE. Estrutura e compilação C com GTK/XFCE estão prontas; falta validar `meson setup/compile/test` porque Meson não está instalado no ambiente.
+  - [x] T02.2 — Criar estrutura do plugin C/GTK3 com Meson/Ninja e detecção explícita das dependências XFCE. `meson setup`, `meson compile` e `meson test` passaram com Meson 1.12.1 temporário.
   - [x] T02.3 — Preparar estrutura do frontend Tauri/React/TypeScript como componente opcional.
   - [x] T02.4 — Configurar formatadores, linters e comandos de build/teste coerentes com a stack aprovada.
   - [x] T02.5 — Documentar comandos locais de build e dependências nativas confirmadas no T01.
@@ -43,15 +43,16 @@
   - [x] T06.5 — Expor snapshots e atualização manual usando scheduler/cache compartilhados. A atualização manual ignora o intervalo periódico, respeitando backoff/rate limit e consultas em andamento.
   - [x] T06.6 — Implementar CLI de diagnóstico que mostre estado e proveniência sem expor credenciais.
   - [x] T06.7 — Verificar reconexão após reinício do daemon e operação contínua sem clientes de UI. Testes cobrem desconexão/reinício; o daemon mantém scheduler próprio sem depender de cliente.
-- [ ] T07 — Plugin XFCE nativo (T02, T06). Aceite: logo, S/D e W, barras e percentuais sempre visíveis, orientação/tamanho, N/D, tooltip, menu e ciclo de vida seguro.
-  - [ ] T07.1 — Registrar o plugin para instalação e inclusão pelo menu de itens do painel XFCE.
-  - [ ] T07.2 — Implementar cliente IPC assíncrono sem bloquear o loop principal GTK.
-  - [ ] T07.3 — Renderizar logo, janelas disponíveis, barras e percentuais, adaptando altura e orientação do painel.
-  - [ ] T07.4 — Exibir N/D e estados de conexão/cache sem converter dados ausentes em zero nem apagar último sucesso.
-  - [ ] T07.5 — Implementar tooltip com janela, usado/restante, reset, fonte e última atualização.
-  - [ ] T07.6 — Implementar menu de contexto para atualizar, abrir propriedades e abrir dashboard opcional.
-  - [ ] T07.7 — Liberar timers, callbacks e conexões ao remover/destruir o plugin; cobrir reconexão a daemon/painel.
-  - [ ] T07.8 — Validar compilação C com warnings e funcionamento em XFCE real, incluindo escalas e orientações suportadas.
+- [x] T07 — Plugin XFCE nativo (T02, T06). Aceite: logo, S/D e W, barras e percentuais sempre visíveis, orientação/tamanho, N/D, tooltip, menu e ciclo de vida seguro.
+  - [x] T07.1 — Registrar o plugin para instalação e inclusão pelo menu de itens do painel XFCE. `meson install --destdir` instalou módulo e desktop entry; smoke test do painel usou destino e sessão D-Bus temporários.
+  - [x] T07.2 — Implementar cliente IPC assíncrono sem bloquear o loop principal GTK. Testes locais de socket Unix cobrem ida e volta, cancelamento e recuperação após o daemon voltar; compilação C usa `-Wall -Wextra -Werror`.
+  - [x] T07.3 — Renderizar marcas dos provedores, janelas disponíveis, barras e percentuais, adaptando altura e orientação do painel. Regras de período, cor e projeção passaram em testes C.
+  - [x] T07.4 — Exibir N/D e estados de conexão/cache sem converter dados ausentes em zero nem apagar último sucesso. Fixtures ausente/stale cobertas por testes.
+  - [x] T07.5 — Implementar tooltip com janela, usado/restante, reset, fonte e última atualização. Testes verificam também valores ausentes e estado stale.
+  - [x] T07.6 — Implementar menu de contexto para atualizar, abrir propriedades e abrir dashboard opcional. Itens e callbacks de integração verificados no smoke de scaffold.
+  - [x] T07.7 — Liberar timers, callbacks e conexões ao remover/destruir o plugin; cobrir reconexão ao daemon. Testes verificam cancelamento, recuperação após retorno do daemon e liberação do callback GTK.
+  - [x] T07.8 — Validar compilação C com warnings e funcionamento em XFCE real, incluindo escalas e orientações suportadas. Build e testes Meson (ABI e modelo) passam; inspeção visual em XFCE 4.20.8 confirmou horizontal a 26/48 px, vertical a 48 px e horizontal a 48 px com `GDK_SCALE=2`.
+  Progresso: fixture sintética mostra Codex S/W, Claude D e Gemini M com barras/percentuais e N/D. A validação visual encontrou e corrigiu o registro do módulo ausente, itens de menu sem `show`, ausência de área de evento para hover e corte das janelas no painel compacto. Tooltip agregado, menu e remoção/reinício do item também foram confirmados em configuração isolada; o painel real permaneceu intacto.
 - [ ] T08 — Preferências compartilhadas (T07). Aceite: persistência, ordem, visibilidade, usado/restante, modelos, intervalo e refresh manual.
   - [ ] T08.1 — Definir schema e defaults para configurações compartilhadas pelo daemon.
   - [ ] T08.2 — Persistir provedores/janelas visíveis, ordem e modelo selecionado quando houver múltiplas cotas.

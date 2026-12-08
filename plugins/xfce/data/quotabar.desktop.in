@@ -5,6 +5,5 @@ Name=QuotaBar
 Comment=Local AI quota monitor
 Icon=utilities-system-monitor
 X-XFCE-Module=quotabar
-X-XFCE-Module-Path=libquotabar
-X-XFCE-Internal=FALSE
+X-XFCE-Internal=false
 X-XFCE-API=2.0

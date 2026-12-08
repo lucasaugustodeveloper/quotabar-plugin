@@ -1,0 +1,406 @@
+#include "../plugins/xfce/src/usage-model.h"
+#include "../plugins/xfce/src/ipc-client.h"
+#include "../plugins/xfce/src/presentation.h"
+
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <gio/gunixsocketaddress.h>
+#include <json-glib/json-glib.h>
+#include <string.h>
+
+static gchar *
+read_fixture (const gchar *name)
+{
+  gchar *path = g_build_filename (QUOTABAR_TEST_ROOT, "tests", "fixtures", "ipc", name, NULL);
+  gchar *contents = NULL;
+
+  g_assert_true (g_file_get_contents (path, &contents, NULL, NULL));
+  g_free (path);
+  return contents;
+}
+
+static void
+test_snapshot_keeps_real_percentages (void)
+{
+  gchar *json = read_fixture ("snapshot-success.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  const QuotaUsageWindow *window;
+  gdouble percent = -1.0;
+
+  g_assert_no_error (error);
+  g_assert_nonnull (snapshot);
+  g_assert_cmpuint (quota_usage_snapshot_get_provider_count (snapshot), ==, 1);
+  provider = quota_usage_snapshot_get_provider (snapshot, "codex");
+  g_assert_nonnull (provider);
+  g_assert_cmpstr (quota_provider_usage_get_source (provider), ==, "cli");
+  window = quota_provider_usage_get_window (provider, 0);
+  g_assert_nonnull (window);
+  g_assert_cmpstr (quota_usage_window_get_period (window), ==, "session");
+  g_assert_true (quota_usage_window_get_percent (window, FALSE, &percent));
+  g_assert_cmpfloat (percent, ==, 42.0);
+  g_assert_true (quota_usage_window_get_percent (window, TRUE, &percent));
+  g_assert_cmpfloat (percent, ==, 58.0);
+
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
+test_missing_usage_remains_unavailable (void)
+{
+  gchar *json = read_fixture ("snapshot-missing-fields.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  const QuotaUsageWindow *window;
+  gdouble percent = -1.0;
+
+  g_assert_no_error (error);
+  g_assert_nonnull (snapshot);
+  provider = quota_usage_snapshot_get_provider (snapshot, "gemini");
+  g_assert_nonnull (provider);
+  g_assert_cmpstr (quota_provider_usage_get_status (provider), ==, "unavailable");
+  window = quota_provider_usage_get_window (provider, 0);
+  g_assert_nonnull (window);
+  g_assert_false (quota_usage_window_get_percent (window, FALSE, &percent));
+  g_assert_false (quota_usage_window_get_percent (window, TRUE, &percent));
+
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
+test_stale_snapshot_keeps_last_success_and_timestamp (void)
+{
+  gchar *json = read_fixture ("snapshot-stale.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  const QuotaUsageWindow *window;
+  gdouble percent = -1.0;
+
+  g_assert_no_error (error);
+  g_assert_nonnull (snapshot);
+  g_assert_true (quota_usage_snapshot_is_stale (snapshot));
+  provider = quota_usage_snapshot_get_provider (snapshot, "claude");
+  g_assert_nonnull (provider);
+  g_assert_cmpstr (quota_provider_usage_get_status (provider), ==, "error");
+  g_assert_cmpstr (quota_provider_usage_get_updated_at (provider), ==, "2026-12-08T14:00:00Z");
+  window = quota_provider_usage_get_window (provider, 0);
+  g_assert_true (quota_usage_window_get_percent (window, FALSE, &percent));
+  g_assert_cmpfloat (percent, ==, 73.0);
+
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
+test_invalid_percent_is_rejected (void)
+{
+  const gchar *json = "{\"version\":1,\"id\":\"x\",\"result\":{\"providers\":[{\"provider\":\"codex\",\"source\":\"cli\",\"status\":\"available\",\"windows\":[{\"id\":\"s\",\"label\":\"Session\",\"period\":\"session\",\"usedPercent\":101,\"remainingPercent\":null}]}]}}";
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+
+  g_assert_null (snapshot);
+  g_assert_error (error, QUOTA_USAGE_MODEL_ERROR, QUOTA_USAGE_MODEL_ERROR_INVALID_DATA);
+  g_clear_error (&error);
+}
+
+static void
+test_panel_projection_never_draws_missing_usage_as_zero (void)
+{
+  gchar *json = read_fixture ("snapshot-missing-fields.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  const QuotaUsageWindow *window;
+  QuotaPanelWindowDisplay display;
+
+  g_assert_no_error (error);
+  provider = quota_usage_snapshot_get_provider (snapshot, "gemini");
+  window = quota_provider_usage_get_window (provider, 0);
+  quota_panel_window_display_init (&display, window);
+  g_assert_cmpstr (display.period_mark, ==, "D");
+  g_assert_false (display.show_bar);
+  g_assert_cmpstr (display.percent_text, ==, "N/D");
+  g_assert_cmpfloat (display.fraction, ==, 0.0);
+  quota_panel_window_display_clear (&display);
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
+test_panel_projection_maps_periods_and_usage_colors (void)
+{
+  g_assert_cmpstr (quota_panel_window_mark ("session", "Session"), ==, "S");
+  g_assert_cmpstr (quota_panel_window_mark ("daily", "Daily"), ==, "D");
+  g_assert_cmpstr (quota_panel_window_mark ("weekly", "Weekly"), ==, "W");
+  g_assert_cmpstr (quota_panel_window_mark ("monthly", "Monthly"), ==, "M");
+  g_assert_cmpstr (quota_panel_window_mark ("custom", "Rolling window"), ==, "Rolling window");
+  g_assert_cmpstr (quota_panel_usage_color_class (74.99), ==, "usage-low");
+  g_assert_cmpstr (quota_panel_usage_color_class (75.0), ==, "usage-medium");
+  g_assert_cmpstr (quota_panel_usage_color_class (89.99), ==, "usage-medium");
+  g_assert_cmpstr (quota_panel_usage_color_class (90.0), ==, "usage-high");
+  g_assert_cmpstr (quota_panel_provider_mark ("codex"), ==, "∞");
+  g_assert_cmpstr (quota_panel_provider_mark ("claude"), ==, "✳");
+  g_assert_cmpstr (quota_panel_provider_mark ("gemini"), ==, "✦");
+}
+
+static void
+test_panel_tooltip_contains_provenance_usage_and_reset (void)
+{
+  gchar *json = read_fixture ("snapshot-stale.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  gchar *tooltip;
+
+  g_assert_no_error (error);
+  provider = quota_usage_snapshot_get_provider (snapshot, "claude");
+  tooltip = quota_panel_provider_tooltip (provider, TRUE);
+  g_assert_nonnull (strstr (tooltip, "cli"));
+  g_assert_nonnull (strstr (tooltip, "dados desatualizados"));
+  g_assert_nonnull (strstr (tooltip, "Atualizado: 2026-12-08T14:00:00Z"));
+  g_assert_nonnull (strstr (tooltip, "73% usado"));
+  g_assert_nonnull (strstr (tooltip, "27% restante"));
+  g_assert_nonnull (strstr (tooltip, "reset 2026-12-08T20:00:00Z"));
+  g_free (tooltip);
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+static void
+test_panel_tooltip_shows_missing_values_without_zero (void)
+{
+  gchar *json = read_fixture ("snapshot-missing-fields.json");
+  GError *error = NULL;
+  QuotaUsageSnapshot *snapshot = quota_usage_snapshot_parse (json, &error);
+  const QuotaProviderUsage *provider;
+  gchar *tooltip;
+  gchar *no_provider_tooltip;
+
+  g_assert_no_error (error);
+  provider = quota_usage_snapshot_get_provider (snapshot, "gemini");
+  tooltip = quota_panel_provider_tooltip (provider, FALSE);
+  no_provider_tooltip = quota_panel_provider_tooltip (NULL, FALSE);
+  g_assert_nonnull (strstr (tooltip, "cli · indisponível"));
+  g_assert_nonnull (strstr (tooltip, "Daily · uso N/D · restante N/D"));
+  g_assert_null (strstr (tooltip, "0%"));
+  g_assert_nonnull (strstr (no_provider_tooltip, "Sem dados disponíveis · N/D"));
+
+  g_free (tooltip);
+  g_free (no_provider_tooltip);
+  quota_usage_snapshot_free (snapshot);
+  g_free (json);
+}
+
+typedef struct
+{
+  GSocketListener *listener;
+} MockDaemon;
+
+typedef struct
+{
+  GMainLoop *loop;
+  gboolean called;
+  gboolean success;
+} IpcResult;
+
+static gpointer
+serve_one_snapshot (gpointer user_data)
+{
+  MockDaemon *daemon = user_data;
+  GError *error = NULL;
+  GSocketConnection *connection = g_socket_listener_accept (daemon->listener, NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (connection);
+  if (connection != NULL)
+    {
+      GDataInputStream *input = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection)));
+      gchar *line = g_data_input_stream_read_line (input, NULL, NULL, &error);
+      g_assert_no_error (error);
+      g_assert_nonnull (line);
+      if (line != NULL)
+        {
+          JsonParser *parser = json_parser_new ();
+          gchar *request_id = NULL;
+          if (json_parser_load_from_data (parser, line, -1, NULL) &&
+              JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+            {
+              JsonObject *request = json_node_get_object (json_parser_get_root (parser));
+              JsonNode *id = json_object_get_member (request, "id");
+              if (id != NULL && JSON_NODE_HOLDS_VALUE (id) && json_node_get_value_type (id) == G_TYPE_STRING)
+                request_id = g_strdup (json_node_get_string (id));
+            }
+          gchar *response = g_strdup_printf (
+            "{\"version\":1,\"id\":\"%s\",\"result\":{\"providers\":[{\"provider\":\"codex\",\"source\":\"cli\",\"status\":\"available\",\"windows\":[{\"id\":\"s\",\"label\":\"Session\",\"period\":\"session\",\"usedPercent\":34,\"remainingPercent\":66}]}]}}\n",
+            request_id == NULL ? "invalid" : request_id);
+          gsize written = 0;
+          g_assert_nonnull (request_id);
+          g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)), response,
+                                     strlen (response), &written, NULL, &error);
+          g_assert_no_error (error);
+          g_free (request_id);
+          g_object_unref (parser);
+          g_free (response);
+          g_free (line);
+        }
+      g_object_unref (input);
+      g_object_unref (connection);
+    }
+  return NULL;
+}
+
+static void
+ipc_snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
+                       const GError *error, gpointer user_data)
+{
+  IpcResult *result = user_data;
+  (void) client;
+  result->called = TRUE;
+  result->success = error == NULL && snapshot != NULL &&
+                    quota_usage_snapshot_get_provider_count (snapshot) == 1;
+  quota_usage_snapshot_free (snapshot);
+  g_main_loop_quit (result->loop);
+}
+
+static gboolean
+quit_test_loop (gpointer user_data)
+{
+  g_main_loop_quit (user_data);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+test_ipc_snapshot_is_async_and_decoded (void)
+{
+  GError *error = NULL;
+  gchar *directory = g_dir_make_tmp ("quotabar-t07-ipc-XXXXXX", &error);
+  gchar *socket_path;
+  GSocketListener *listener = g_socket_listener_new ();
+  GSocketAddress *address;
+  MockDaemon daemon = { listener };
+  GThread *server;
+  QuotaIpcClient *client;
+  IpcResult result = { g_main_loop_new (NULL, FALSE), FALSE, FALSE };
+
+  g_assert_no_error (error);
+  g_assert_nonnull (directory);
+  socket_path = g_build_filename (directory, "daemon.sock", NULL);
+  address = g_unix_socket_address_new (socket_path);
+  g_assert_no_error (error);
+  gboolean listening = g_socket_listener_add_address (listener, address, G_SOCKET_TYPE_STREAM,
+                                                       G_SOCKET_PROTOCOL_DEFAULT, NULL, NULL, &error);
+  if (!listening)
+    g_test_message ("Mock listener setup failed: %s", error == NULL ? "unknown error" : error->message);
+  g_assert_true (listening);
+  g_assert_no_error (error);
+  server = g_thread_new ("quotabar-test-daemon", serve_one_snapshot, &daemon);
+  client = quota_ipc_client_new_for_socket (socket_path);
+  quota_ipc_client_request_snapshot (client, ipc_snapshot_received, &result);
+  g_assert_false (result.called);
+  g_main_loop_run (result.loop);
+  g_assert_true (result.called);
+  g_assert_true (result.success);
+
+  g_thread_join (server);
+  quota_ipc_client_cancel (client);
+  g_object_unref (client);
+  g_main_loop_unref (result.loop);
+  g_socket_listener_close (listener);
+  g_object_unref (address);
+  g_object_unref (listener);
+  g_remove (socket_path);
+  g_rmdir (directory);
+  g_free (socket_path);
+  g_free (directory);
+}
+
+static void
+test_ipc_cancel_suppresses_callback (void)
+{
+  GError *error = NULL;
+  gchar *directory = g_dir_make_tmp ("quotabar-t07-cancel-XXXXXX", &error);
+  gchar *socket_path = g_build_filename (directory, "missing.sock", NULL);
+  QuotaIpcClient *client = quota_ipc_client_new_for_socket (socket_path);
+  IpcResult result = { g_main_loop_new (NULL, FALSE), FALSE, FALSE };
+
+  g_assert_no_error (error);
+  quota_ipc_client_request_snapshot (client, ipc_snapshot_received, &result);
+  quota_ipc_client_cancel (client);
+  g_timeout_add (50, quit_test_loop, result.loop);
+  g_main_loop_run (result.loop);
+  g_assert_false (result.called);
+
+  g_object_unref (client);
+  g_main_loop_unref (result.loop);
+  g_rmdir (directory);
+  g_free (socket_path);
+  g_free (directory);
+}
+
+static void
+test_ipc_client_recovers_after_daemon_returns (void)
+{
+  GError *error = NULL;
+  gchar *directory = g_dir_make_tmp ("quotabar-t07-reconnect-XXXXXX", &error);
+  gchar *socket_path = g_build_filename (directory, "daemon.sock", NULL);
+  GSocketListener *listener = NULL;
+  GSocketAddress *address = NULL;
+  MockDaemon daemon;
+  GThread *server;
+  QuotaIpcClient *client = quota_ipc_client_new_for_socket (socket_path);
+  IpcResult result = { g_main_loop_new (NULL, FALSE), FALSE, FALSE };
+
+  g_assert_no_error (error);
+  quota_ipc_client_request_snapshot (client, ipc_snapshot_received, &result);
+  g_main_loop_run (result.loop);
+  g_assert_true (result.called);
+  g_assert_false (result.success);
+
+  result.called = FALSE;
+  result.success = FALSE;
+  listener = g_socket_listener_new ();
+  daemon.listener = listener;
+  address = g_unix_socket_address_new (socket_path);
+  g_assert_true (g_socket_listener_add_address (listener, address, G_SOCKET_TYPE_STREAM,
+                                                G_SOCKET_PROTOCOL_DEFAULT, NULL, NULL, &error));
+  g_assert_no_error (error);
+  server = g_thread_new ("quotabar-restarted-daemon", serve_one_snapshot, &daemon);
+  quota_ipc_client_request_snapshot (client, ipc_snapshot_received, &result);
+  g_main_loop_run (result.loop);
+  g_assert_true (result.called);
+  g_assert_true (result.success);
+
+  g_thread_join (server);
+  quota_ipc_client_cancel (client);
+  g_object_unref (client);
+  g_main_loop_unref (result.loop);
+  g_socket_listener_close (listener);
+  g_object_unref (address);
+  g_object_unref (listener);
+  g_remove (socket_path);
+  g_rmdir (directory);
+  g_free (socket_path);
+  g_free (directory);
+}
+
+int
+main (int argc, char **argv)
+{
+  g_test_init (&argc, &argv, NULL);
+  g_test_add_func ("/quotabar/panel/model/real-percentages", test_snapshot_keeps_real_percentages);
+  g_test_add_func ("/quotabar/panel/model/missing-is-not-zero", test_missing_usage_remains_unavailable);
+  g_test_add_func ("/quotabar/panel/model/stale-preserves-data", test_stale_snapshot_keeps_last_success_and_timestamp);
+  g_test_add_func ("/quotabar/panel/model/rejects-invalid-percent", test_invalid_percent_is_rejected);
+  g_test_add_func ("/quotabar/panel/presentation/missing-is-not-zero", test_panel_projection_never_draws_missing_usage_as_zero);
+  g_test_add_func ("/quotabar/panel/presentation/periods-and-colors", test_panel_projection_maps_periods_and_usage_colors);
+  g_test_add_func ("/quotabar/panel/presentation/tooltip-content", test_panel_tooltip_contains_provenance_usage_and_reset);
+  g_test_add_func ("/quotabar/panel/presentation/tooltip-missing-values", test_panel_tooltip_shows_missing_values_without_zero);
+  g_test_add_func ("/quotabar/panel/ipc/async-snapshot", test_ipc_snapshot_is_async_and_decoded);
+  g_test_add_func ("/quotabar/panel/ipc/cancel-suppresses-callback", test_ipc_cancel_suppresses_callback);
+  g_test_add_func ("/quotabar/panel/ipc/reconnect-after-daemon-returns", test_ipc_client_recovers_after_daemon_returns);
+  return g_test_run ();
+}

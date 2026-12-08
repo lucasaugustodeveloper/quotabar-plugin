@@ -64,7 +64,7 @@ class XfcePluginTests(unittest.TestCase):
     def test_plugin_entrypoint_compiles_with_confirmed_xfce_headers(self):
         self.assertIsNotNone(shutil.which("cc"))
         cflags = subprocess.run(
-            ["pkg-config", "--cflags", "gtk+-3.0", "libxfce4panel-2.0"],
+            ["pkg-config", "--cflags", "gtk+-3.0", "libxfce4panel-2.0", "json-glib-1.0"],
             check=True,
             capture_output=True,
             text=True,
@@ -79,11 +79,52 @@ class XfcePluginTests(unittest.TestCase):
                 "-fsyntax-only",
                 *cflags,
                 str(ROOT / "plugins/xfce/src/plugin.c"),
+                str(ROOT / "plugins/xfce/src/usage-model.c"),
+                str(ROOT / "plugins/xfce/src/presentation.c"),
+                str(ROOT / "plugins/xfce/src/ipc-client.c"),
             ],
             check=True,
             capture_output=True,
             text=True,
         )
+
+    def test_plugin_module_installs_a_panel_discoverable_desktop_entry(self):
+        meson = (ROOT / "plugins/xfce/data/meson.build").read_text()
+        desktop = (ROOT / "plugins/xfce/data/quotabar.desktop.in").read_text()
+
+        self.assertIn("configure_file(", meson)
+        self.assertIn("output: 'quotabar.desktop'", meson)
+        self.assertIn("copy: true", meson)
+        self.assertIn("install: true", meson)
+        self.assertIn("join_paths(get_option('datadir'), 'xfce4', 'panel', 'plugins')", meson)
+        self.assertIn("Type=X-XFCE-PanelPlugin", desktop)
+        self.assertIn("X-XFCE-Module=quotabar", desktop)
+        self.assertIn("X-XFCE-API=2.0", desktop)
+
+    def test_plugin_uses_async_ipc_and_releases_polling_on_teardown(self):
+        ipc = (ROOT / "plugins/xfce/src/ipc-client.c").read_text()
+        plugin = (ROOT / "plugins/xfce/src/plugin.c").read_text()
+        presentation = (ROOT / "plugins/xfce/src/presentation.c").read_text()
+        meson = (ROOT / "plugins/xfce/meson.build").read_text()
+
+        self.assertIn("g_socket_client_connect_async", ipc)
+        self.assertIn("g_output_stream_write_all_async", ipc)
+        self.assertIn("g_input_stream_read_bytes_async", ipc)
+        self.assertIn("QUOTA_IPC_MAX_MESSAGE_BYTES 65536", ipc)
+        self.assertIn('"free-data"', plugin)
+        self.assertIn("g_source_remove (state->poll_source)", plugin)
+        self.assertIn("g_signal_handlers_disconnect_by_data (plugin, state)", plugin)
+        self.assertIn("quota_ipc_client_cancel (state->ipc)", plugin)
+        self.assertIn("quota_panel_window_display_init", plugin)
+        self.assertIn("quota_ipc_client_request_refresh", plugin)
+        self.assertIn("xfce_panel_plugin_menu_show_configure", plugin)
+        self.assertIn("xfce_panel_plugin_menu_insert_item", plugin)
+        for item_label in ("Atualizar agora", "Propriedades", "Abrir dashboard"):
+            self.assertIn(item_label, plugin)
+        self.assertIn("quota_panel_provider_tooltip", presentation)
+        self.assertIn("src/ipc-client.c", meson)
+        self.assertIn("src/presentation.c", meson)
+        self.assertIn("json-glib-1.0", meson)
 
 
 class OptionalDashboardTests(unittest.TestCase):
