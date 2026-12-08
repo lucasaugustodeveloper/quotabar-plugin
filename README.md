@@ -30,3 +30,5 @@ O setup Meson falha explicitamente se `gtk+-3.0` ou `libxfce4panel-2.0` não est
 
 ## Interfaces
 O plugin exibe cotas permanentemente no painel, sem abrir janelas. O daemon Rust fornece snapshots para o plugin, CLI e dashboard. GenMon é apenas uma prova de conceito opcional. Consulte docs/PANEL.md e ADR-002.
+
+O contrato de comunicação entre clientes e daemon está descrito em [docs/evidence/IPC-V1.md](docs/evidence/IPC-V1.md) e implementado em `crates/core`.

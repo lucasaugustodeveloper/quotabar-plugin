@@ -1,4 +1,6 @@
-//! Shared application types and behavior will be introduced in T03 and later tasks.
+//! Shared application types and behavior.
+
+pub mod contract;
 
 /// Confirms the core crate is linked into a workspace application.
 #[must_use]

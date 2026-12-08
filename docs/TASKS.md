@@ -15,12 +15,12 @@
   - [x] T02.3 — Preparar estrutura do frontend Tauri/React/TypeScript como componente opcional.
   - [x] T02.4 — Configurar formatadores, linters e comandos de build/teste coerentes com a stack aprovada.
   - [x] T02.5 — Documentar comandos locais de build e dependências nativas confirmadas no T01.
-- [ ] T03 — Contratos, IPC v1 e fixtures sanitizadas (T01). Aceite: schema, campos opcionais, versão, erros e limites de mensagens definidos.
-  - [ ] T03.1 — Definir schema versionado para requisições, respostas, erros, ProviderUsage e UsageWindow.
-  - [ ] T03.2 — Especificar métodos `get_snapshot`, `refresh`, `get_settings` e `update_settings`, incluindo validação e opções aceitas.
-  - [ ] T03.3 — Definir framing newline JSON, limite de mensagem, timeout e comportamento para versão/método inválidos.
-  - [ ] T03.4 — Definir regras de null/N/D, timestamps UTC, percentuais e identidade de cotas compartilhadas.
-  - [ ] T03.5 — Criar fixtures sanitizadas cobrindo sucesso, campos ausentes, erro e dados desatualizados.
+- [x] T03 — Contratos, IPC v1 e fixtures sanitizadas (T01). Aceite: schema, campos opcionais, versão, erros e limites de mensagens definidos. Contratos Rust em `crates/core/src/contract.rs`, protocolo em [IPC-V1.md](evidence/IPC-V1.md), fixtures sanitizadas em `tests/fixtures/ipc/`; `cargo test --workspace` passou.
+  - [x] T03.1 — Definir schema versionado para requisições, respostas, erros, ProviderUsage e UsageWindow.
+  - [x] T03.2 — Especificar métodos `get_snapshot`, `refresh`, `get_settings` e `update_settings`, incluindo validação e opções aceitas.
+  - [x] T03.3 — Definir framing newline JSON, limite de mensagem, timeout e comportamento para versão/método inválidos.
+  - [x] T03.4 — Definir regras de null/N/D, timestamps UTC, percentuais e identidade de cotas compartilhadas.
+  - [x] T03.5 — Criar fixtures sanitizadas cobrindo sucesso, campos ausentes, erro e dados desatualizados.
 - [ ] T04 — Adapter Codex app-server e adapters CLI independentes para Claude/Gemini (T02, T03). Aceite: normalização e falhas isoladas.
   - [ ] T04.1 — Implementar a interface comum de adapter e registro por provedor/fonte.
   - [ ] T04.2 — Implementar adapter Codex via app-server conforme evidências de T01, preservando apenas campos reais da resposta.

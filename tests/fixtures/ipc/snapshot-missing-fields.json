@@ -1,0 +1,1 @@
+{"version":1,"id":"fixture-missing","result":{"providers":[{"provider":"gemini","source":"cli","status":"unavailable","plan":null,"account":null,"windows":[{"id":"daily","label":"Daily","period":"daily","durationSeconds":null,"usedPercent":null,"remainingPercent":null,"resetsAt":null,"model":null,"sharedQuotaId":null}],"updatedAt":null,"error":null}],"updatedAt":null}}
