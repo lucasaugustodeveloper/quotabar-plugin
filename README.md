@@ -18,13 +18,18 @@ pnpm typecheck
 pnpm test
 ```
 
-Os scripts de raiz verificam workspace Rust e dashboard opcional. Para configurar e compilar o plugin XFCE, instale Meson junto das dependências GTK/libxfce4panel/json-glib e rode:
+Os scripts de raiz verificam workspace Rust e dashboard opcional. Para configurar e compilar o plugin XFCE, instale Meson junto das dependências GTK/libxfce4panel/json-glib. Configure `prefix` e `libdir` conforme `pkg-config --variable=prefix libxfce4panel-2.0` e `pkg-config --variable=libdir libxfce4panel-2.0`, depois compile e teste:
 
 ```sh
-meson setup build/xfce plugins/xfce
+XFCE_PREFIX="$(pkg-config --variable=prefix libxfce4panel-2.0)"
+XFCE_LIBDIR="$(pkg-config --variable=libdir libxfce4panel-2.0)"
+MESON_LIBDIR="${XFCE_LIBDIR#"$XFCE_PREFIX"/}"
+meson setup build/xfce plugins/xfce --prefix="$XFCE_PREFIX" --libdir="$MESON_LIBDIR"
 meson compile -C build/xfce
 meson test -C build/xfce
 ```
+
+O fluxo de instalação, remoção e smoke test está em [docs/INSTALL-XFCE.md](docs/INSTALL-XFCE.md).
 
 Para iniciar o daemon no ambiente de sessão atual e consultar o snapshot pelo terminal:
 

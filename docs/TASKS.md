@@ -61,12 +61,13 @@
   - [x] T08.5 — Conectar propriedades do plugin às configurações compartilhadas e confirmar persistência após reinício.
   Progresso: defaults e validação estrita no contrato v1; daemon persiste atomicamente em `$XDG_CONFIG_HOME/quotabar/settings.json` (fallback `~/.config/quotabar/settings.json`), com diretório 0700 e arquivo 0600. O plugin edita ordem/visibilidade de provedores e janelas, seleção entre modelos observados, modo compacto, usado/restante e intervalo; o scheduler aplica o intervalo salvo. Testes cobrem recarga após reinício, patch inválido, diretório inseguro, modelo IPC e apresentação de restante.
 - [ ] T09 — Testes integrados, instalação nativa e smoke test XFCE (T08). Aceite: instalação/remoção reproduzíveis; fechar dashboard não afeta coleta; medições de recursos.
-  - [ ] T09.1 — Cobrir integração entre adapters, scheduler/cache, daemon, IPC e plugin com fixtures/mocks sanitizados.
-  - [ ] T09.2 — Verificar falha isolada por provedor, cache stale, resets, campos ausentes e ausência de coleta duplicada.
-  - [ ] T09.3 — Criar e documentar fluxo reproduzível de instalação e remoção do plugin.
-  - [ ] T09.4 — Executar smoke test em XFCE real: adicionar/remover, orientação, escala, temas e reinício de painel/daemon.
+  - [x] T09.1 — Cobrir integração entre adapters, scheduler/cache, daemon, IPC e plugin com fixtures/mocks sanitizados. Teste Rust end-to-end até IPC mais testes C do IPC/modelo do painel; fixtures sanitizadas.
+  - [x] T09.2 — Verificar falha isolada por provedor, cache stale, resets, campos ausentes e ausência de coleta duplicada. Coberto pela integração daemon/IPC, scheduler e testes do painel.
+  - [x] T09.3 — Criar e documentar fluxo reproduzível de instalação e remoção do plugin. Guia em [INSTALL-XFCE.md](INSTALL-XFCE.md); staging Meson e `ninja uninstall` verificados.
+  - [x] T09.4 — Executar smoke test em XFCE real: adicionar/remover, orientação, escala, temas e reinício de painel/daemon. Item removido/reincluído via configuração da sessão, testado vertical e horizontal, escala 2x e tema Adwaita; painel e daemon reiniciados e wrapper reconectado.
   - [ ] T09.5 — Verificar que fechar dashboard não interrompe coleta e que o plugin não acessa provedores/token diretamente.
-  - [ ] T09.6 — Medir CPU e memória em uso normal e registrar ambiente e resultados antes de definir metas.
+  - [x] T09.6 — Medir CPU e memória em uso normal e registrar ambiente e resultados antes de definir metas. Duas amostras do daemon, wrapper do plugin e painel registradas nas evidências; sem limites definidos.
+  Evidências e limitação restante: [docs/evidence/T09-INTEGRATION.md](evidence/T09-INTEGRATION.md). O dashboard permanece scaffold, então a verificação de fechar dashboard e observar a coleta aguarda a T10; o restante da verificação T09 foi executado.
 - [ ] T10 — Dashboard Tauri opcional Rosé Pine (T06, T08). Aceite: cards, filtros, reset, configurações e estados reais; AppImage quando aplicável.
   - [ ] T10.1 — Implementar conexão IPC e estados de carregamento, desconectado, parcial, erro e cache antigo.
   - [ ] T10.2 — Implementar cards por provedor/janela com fonte, modelo/plano/conta quando disponíveis e usado/restante.
