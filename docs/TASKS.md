@@ -60,14 +60,14 @@
   - [x] T08.4 — Implementar leitura/atualização de configurações por IPC com validação e permissões adequadas.
   - [x] T08.5 — Conectar propriedades do plugin às configurações compartilhadas e confirmar persistência após reinício.
   Progresso: defaults e validação estrita no contrato v1; daemon persiste atomicamente em `$XDG_CONFIG_HOME/quotabar/settings.json` (fallback `~/.config/quotabar/settings.json`), com diretório 0700 e arquivo 0600. O plugin edita ordem/visibilidade de provedores e janelas, seleção entre modelos observados, modo compacto, usado/restante e intervalo; o scheduler aplica o intervalo salvo. Testes cobrem recarga após reinício, patch inválido, diretório inseguro, modelo IPC e apresentação de restante.
-- [ ] T09 — Testes integrados, instalação nativa e smoke test XFCE (T08). Aceite: instalação/remoção reproduzíveis; fechar dashboard não afeta coleta; medições de recursos.
+- [x] T09 — Testes integrados, instalação nativa e smoke test XFCE (T08). Aceite: instalação/remoção reproduzíveis; fechar dashboard não afeta coleta; medições de recursos.
   - [x] T09.1 — Cobrir integração entre adapters, scheduler/cache, daemon, IPC e plugin com fixtures/mocks sanitizados. Teste Rust end-to-end até IPC mais testes C do IPC/modelo do painel; fixtures sanitizadas.
   - [x] T09.2 — Verificar falha isolada por provedor, cache stale, resets, campos ausentes e ausência de coleta duplicada. Coberto pela integração daemon/IPC, scheduler e testes do painel.
   - [x] T09.3 — Criar e documentar fluxo reproduzível de instalação e remoção do plugin. Guia em [INSTALL-XFCE.md](INSTALL-XFCE.md); staging Meson e `ninja uninstall` verificados.
   - [x] T09.4 — Executar smoke test em XFCE real: adicionar/remover, orientação, escala, temas e reinício de painel/daemon. Item removido/reincluído via configuração da sessão, testado vertical e horizontal, escala 2x e tema Adwaita; painel e daemon reiniciados e wrapper reconectado.
-  - [ ] T09.5 — Verificar que fechar dashboard não interrompe coleta e que o plugin não acessa provedores/token diretamente.
+  - [x] T09.5 — Verificar que fechar dashboard não interrompe coleta e que o plugin não acessa provedores/token diretamente.
   - [x] T09.6 — Medir CPU e memória em uso normal e registrar ambiente e resultados antes de definir metas. Duas amostras do daemon, wrapper do plugin e painel registradas nas evidências; sem limites definidos.
-  Evidências e limitação restante: [docs/evidence/T09-INTEGRATION.md](evidence/T09-INTEGRATION.md). O dashboard permanece scaffold, então a verificação de fechar dashboard e observar a coleta aguarda a T10; o restante da verificação T09 foi executado.
+  Evidências: [docs/evidence/T09-INTEGRATION.md](evidence/T09-INTEGRATION.md). A T09.5 foi fechada após T10: dashboard e daemon são processos independentes; o dashboard só envia pedidos IPC locais e não inicia nem encerra o daemon. A integração automatizada cobre clientes IPC desconectados e coleta sem duplicação; inspeção do plugin confirma que ele só abre o dashboard pelo menu e não invoca provedores nem lê tokens.
 - [x] T10 — Dashboard Tauri opcional Rosé Pine (T06, T08). Aceite implementado e verificado no frontend, ponte nativa e AppImage Linux x86_64.
   - [x] T10.1 — Implementar conexão IPC e estados de carregamento, desconectado, parcial, erro e cache antigo.
   - [x] T10.2 — Implementar cards por provedor/janela com fonte, modelo/plano/conta quando disponíveis e usado/restante.

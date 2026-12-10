@@ -17,6 +17,12 @@
 
 O teste de integração Rust usa adapters scripted, cache/scheduler reais, `DaemonServer` e pedidos IPC pelo socket Unix. Ele cobre falha isolada, último sucesso preservado e stale após erro, reset transportado sem alteração, percentuais ausentes como `null`, cliente IPC desconectado entre pedidos e uma chamada por provedor enquanto a primeira coleta está em andamento. Os testes C já exercitam o cliente IPC assíncrono contra um daemon mock e projetam fixtures sanitizadas para apresentação do painel.
 
-## Pendências
+## Revalidação após T10
 
-O dashboard permanece apenas scaffold; não há fluxo executável para fechar e observar. A independência do daemon em relação à remoção do plugin e a clientes IPC desconectados está verificada, e o código do plugin não acessa provedores ou tokens. A aceitação específica de fechar o dashboard aguarda a T10.
+- `rtk cargo test --workspace`: 35 testes passaram, incluindo o fluxo de integração com adapters scripted.
+- `rtk pnpm test`: os 10 testes do scaffold e 9 testes Vitest passaram.
+- `meson test -C build/xfce --print-errorlogs`: 2 testes passaram (`xfce-abi` e `panel-model`), nenhum falhou. Resultado confirmado pelo usuário após configurar Meson no sistema.
+- A comunicação do dashboard está restrita a `ipc_request` e aos métodos IPC v1. A ponte Tauri abre conexões curtas ao socket privado; não inicia nem encerra o daemon. Ao fechar a janela, o processo cliente termina sem enviar uma operação de parada. O daemon mantém seu scheduler em threads próprias.
+- A integração testa pedidos IPC em conexões sucessivas e a coleta protegida contra repetição enquanto há trabalho em andamento. A verificação por código confirmou que o plugin só inicia o dashboard opcional no callback de menu; não executa CLIs de provedores nem lê tokens.
+- Não havia daemon, painel XFCE ou janela do dashboard ativos nesta sessão para um novo ensaio visual de fechar a janela. A validação da independência combina o teste de integração, a inspeção da ponte/processos e o smoke XFCE previamente registrado; não houve nova observação visual do evento de fechar.
+- A tentativa inicial de repetir Meson nesta sessão falhou porque o ambiente temporário anterior havia sido removido. Após a instalação do Meson e a configuração de `build/xfce`, o usuário executou os dois testes com sucesso, fechando essa limitação.
