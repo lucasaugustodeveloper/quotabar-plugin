@@ -1,7 +1,7 @@
 pkgbase = quotabar
 	pkgdesc = XFCE panel plugin and local Codex quota monitor
 	pkgver = 0.1.0
-	pkgrel = 3
+	pkgrel = 4
 	url = https://github.com/lucasaugustodeveloper/quotabar-plugin
 	arch = x86_64
 	license = custom:QBNCL-1.0

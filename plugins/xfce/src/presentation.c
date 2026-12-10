@@ -100,6 +100,21 @@ provider_status_label (const gchar *status, gboolean stale)
   return status == NULL ? "indisponível" : status;
 }
 
+static const gchar *
+tooltip_window_label (const QuotaProviderUsage *provider, const QuotaUsageWindow *window)
+{
+  const gchar *label = quota_usage_window_get_label (window);
+
+  if (g_strcmp0 (quota_provider_usage_get_name (provider), "codex") == 0)
+    {
+      if (g_strcmp0 (label, "primary") == 0)
+        return "session";
+      if (g_strcmp0 (label, "secondary") == 0)
+        return "weekly";
+    }
+  return label == NULL ? "?" : label;
+}
+
 gchar *
 quota_panel_provider_tooltip (const QuotaProviderUsage *provider, gboolean stale)
 {
@@ -118,7 +133,7 @@ quota_panel_provider_tooltip (const QuotaProviderUsage *provider, gboolean stale
     {
       const QuotaUsageWindow *window = quota_provider_usage_get_window (provider, i);
       gdouble percent;
-      g_string_append_printf (text, "\n%s", quota_usage_window_get_label (window));
+      g_string_append_printf (text, "\n%s", tooltip_window_label (provider, window));
       if (quota_usage_window_get_percent (window, FALSE, &percent))
         g_string_append_printf (text, " · %.0f%% usado", percent);
       else
