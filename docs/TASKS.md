@@ -39,7 +39,7 @@
   - [x] T06.1 — Criar socket Unix sob `$XDG_RUNTIME_DIR/quotabar/` com diretório 0700 e socket 0600.
   - [x] T06.2 — Validar runtime dir e falhar de forma segura quando permissões/caminho não forem válidos.
   - [x] T06.3 — Implementar servidor IPC v1 com validação de esquema, limites, timeouts e erros sanitizados.
-  - [x] T06.4 — Garantir uma instância por usuário e definir inicialização sob demanda/supervisão conforme evidência do spike. O daemon é iniciado pelo supervisor da sessão; autostart será tratado em T13. Socket bind atômico impede duplicatas e socket abandonado é recuperado após validar tipo, proprietário e modo.
+  - [x] T06.4 — Garantir uma instância por usuário e definir inicialização sob demanda/supervisão conforme evidência do spike. O daemon é iniciado pelo supervisor da sessão; autostart permanece pendente. Socket bind atômico impede duplicatas e socket abandonado é recuperado após validar tipo, proprietário e modo.
   - [x] T06.5 — Expor snapshots e atualização manual usando scheduler/cache compartilhados. A atualização manual ignora o intervalo periódico, respeitando backoff/rate limit e consultas em andamento.
   - [x] T06.6 — Implementar CLI de diagnóstico que mostre estado e proveniência sem expor credenciais.
   - [x] T06.7 — Verificar reconexão após reinício do daemon e operação contínua sem clientes de UI. Testes cobrem desconexão/reinício; o daemon mantém scheduler próprio sem depender de cliente.
@@ -75,27 +75,4 @@
   - [x] T10.4 — Implementar atualização manual e configurações compartilhadas com o plugin.
   - [x] T10.5 — Aplicar tema Rosé Pine, controles nativos acessíveis por teclado e foco visível.
   - [x] T10.6 — Configurar e gerar AppImage; documentar limitações de distribuição em [DASHBOARD.md](DASHBOARD.md).
-  Progresso: bridge Tauri valida método, contrato, permissões do socket, tamanho/quadro, timeout e resposta; interface consulta sem bloquear GTK nem acessar provedores. Testes Vitest, lint, build frontend e `cargo check` do shell passaram. Build AppImage: `QuotaBar_0.1.0_amd64.AppImage` (104,10 MiB). O AppImage aplica o fallback WebKitGTK recomendado para o erro GBM observado; detalhes e opção de override em [DASHBOARD.md](DASHBOARD.md). Filtros Web dependem de fontes web futuras (T11/T12); campos ausentes seguem N/D.
-- [ ] T11 — Investigar web separadamente (T09). Aceite: fontes autorizadas e compartilhamento comprovado.
-  - [ ] T11.1 — Investigar documentação e mecanismos oficiais/autorizados de cada fonte web.
-  - [ ] T11.2 — Avaliar escopo de conta, estabilidade, limites, autenticação e permissões; não extrair cookies automaticamente.
-  - [ ] T11.3 — Verificar com evidência se cotas web são independentes ou compartilhadas com CLI.
-  - [ ] T11.4 — Registrar por provedor decisão de viabilidade, campos disponíveis e riscos de manutenção.
-- [ ] T12 — Implementar integrações web viáveis (T11), sem bloquear CLI.
-  - [ ] T12.1 — Selecionar somente fontes aprovadas por evidência e implementar adapters isolados.
-  - [ ] T12.2 — Normalizar dados web sem confundir cotas web, API paga e CLI.
-  - [ ] T12.3 — Deduplicar apenas cotas cujo compartilhamento tenha sido comprovado.
-  - [ ] T12.4 — Cobrir falhas, autenticação expirada, cache e dados ausentes; documentar integrações inviáveis.
-- [ ] T13 — Notificações, autostart, temas, pacotes DEB/AUR e testes em outros desktops.
-  - [ ] T13.1 — Definir e implementar notificações para limiares de uso e reset, com configuração pelo usuário.
-  - [ ] T13.2 — Implementar autostart de sessão e validar ciclo de vida do daemon.
-  - [ ] T13.3 — Implementar temas Moon e Dawn e validar contraste/acessibilidade.
-  - [ ] T13.4 — Criar empacotamento DEB e AUR com instalação/remoção documentadas.
-  - [ ] T13.5 — Avaliar e testar adapters para outros ambientes de desktop sem alterar o core.
-- [ ] T14 — Histórico SQLite, múltiplas contas, novos provedores, adapters Waybar/KDE/GNOME e outros SO.
-  - [ ] T14.1 — Definir modelo, retenção e migrações para histórico local SQLite.
-  - [ ] T14.2 — Implementar histórico sem armazenar credenciais ou dados além do necessário.
-  - [ ] T14.3 — Definir identidade, seleção e isolamento de cache para múltiplas contas.
-  - [ ] T14.4 — Avaliar e adicionar provedores seguindo contrato e regras de autorização existentes.
-  - [ ] T14.5 — Implementar adapters de apresentação Waybar, KDE e GNOME conforme viabilidade.
-  - [ ] T14.6 — Avaliar suporte a Windows/macOS com adapters próprios e registrar limitações por plataforma.
+  Progresso: bridge Tauri valida método, contrato, permissões do socket, tamanho/quadro, timeout e resposta; interface consulta sem bloquear GTK nem acessar provedores. Testes Vitest, lint, build frontend e `cargo check` do shell passaram. Build AppImage: `QuotaBar_0.1.0_amd64.AppImage` (104,10 MiB). O AppImage aplica o fallback WebKitGTK recomendado para o erro GBM observado; detalhes e opção de override em [DASHBOARD.md](DASHBOARD.md). Filtros Web dependem de fontes web ainda não implementadas; campos ausentes seguem N/D.

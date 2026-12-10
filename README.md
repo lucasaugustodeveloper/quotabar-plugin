@@ -39,7 +39,7 @@ cargo run -p quotabar-cli -- status
 cargo run -p quotabar-cli -- refresh
 ```
 
-O daemon usa `$XDG_RUNTIME_DIR/quotabar/`; exige o diretório de runtime existente, privado e pertencente ao usuário atual. O daemon roda sem clientes de UI e deve ser iniciado pelo supervisor da sessão; a configuração de autostart será tratada em T13. O comando de diagnóstico não inicia processos automaticamente.
+O daemon usa `$XDG_RUNTIME_DIR/quotabar/`; exige o diretório de runtime existente, privado e pertencente ao usuário atual. O daemon roda sem clientes de UI e deve ser iniciado pelo supervisor da sessão; a configuração de autostart ainda não foi implementada. O comando de diagnóstico não inicia processos automaticamente.
 
 O setup Meson falha explicitamente se `gtk+-3.0`, `libxfce4panel-2.0`, `json-glib-1.0` ou `gio-unix-2.0` não estiver disponível no `pkg-config`. O build Tauri completo também requer as dependências nativas listadas na documentação oficial do Tauri para a distribuição local; o dashboard segue opcional e não é dependência do daemon nem do plugin.
 
