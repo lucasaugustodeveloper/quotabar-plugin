@@ -5,6 +5,8 @@ description = "Optional QuotaBar dashboard"
 authors = ["QuotaBar contributors"]
 edition = "2024"
 
+[workspace]
+
 [lib]
 name = "quotabar_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -14,3 +16,5 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+quotabar-core = { path = "../../../crates/core" }
+serde_json = "1"

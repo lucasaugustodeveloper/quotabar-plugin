@@ -792,7 +792,18 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
   GtkWidget *event_box;
   GtkWidget *refresh_item = gtk_menu_item_new_with_label ("Atualizar agora");
   GtkWidget *properties_item = gtk_menu_item_new_with_label ("Propriedades");
-  GtkWidget *dashboard_item = gtk_menu_item_new_with_label ("Abrir dashboard");
+  GtkWidget *dashboard_item = gtk_menu_item_new ();
+  GtkWidget *dashboard_content = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *dashboard_label = gtk_label_new ("Abrir dashboard");
+  GtkWidget *dashboard_icon = gtk_image_new_from_icon_name ("quotabar", GTK_ICON_SIZE_MENU);
+
+  gtk_image_set_pixel_size (GTK_IMAGE (dashboard_icon), 16);
+  gtk_box_pack_start (GTK_BOX (dashboard_content), dashboard_icon, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (dashboard_content), dashboard_label, FALSE, FALSE, 0);
+  gtk_container_add (GTK_CONTAINER (dashboard_item), dashboard_content);
+  gtk_widget_show (dashboard_icon);
+  gtk_widget_show (dashboard_label);
+  gtk_widget_show (dashboard_content);
 
   state->plugin = plugin;
   event_box = gtk_event_box_new ();

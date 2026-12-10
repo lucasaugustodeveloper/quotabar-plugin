@@ -68,13 +68,14 @@
   - [ ] T09.5 — Verificar que fechar dashboard não interrompe coleta e que o plugin não acessa provedores/token diretamente.
   - [x] T09.6 — Medir CPU e memória em uso normal e registrar ambiente e resultados antes de definir metas. Duas amostras do daemon, wrapper do plugin e painel registradas nas evidências; sem limites definidos.
   Evidências e limitação restante: [docs/evidence/T09-INTEGRATION.md](evidence/T09-INTEGRATION.md). O dashboard permanece scaffold, então a verificação de fechar dashboard e observar a coleta aguarda a T10; o restante da verificação T09 foi executado.
-- [ ] T10 — Dashboard Tauri opcional Rosé Pine (T06, T08). Aceite: cards, filtros, reset, configurações e estados reais; AppImage quando aplicável.
-  - [ ] T10.1 — Implementar conexão IPC e estados de carregamento, desconectado, parcial, erro e cache antigo.
-  - [ ] T10.2 — Implementar cards por provedor/janela com fonte, modelo/plano/conta quando disponíveis e usado/restante.
-  - [ ] T10.3 — Implementar abas CLI, Web e Geral, filtros e representação de cotas compartilhadas sem duplicação.
-  - [ ] T10.4 — Implementar atualização manual e configurações compartilhadas com o plugin.
-  - [ ] T10.5 — Aplicar tema Rosé Pine e validar navegação por teclado e legibilidade.
-  - [ ] T10.6 — Empacotar como AppImage quando aplicável e documentar limitações de distribuição.
+- [x] T10 — Dashboard Tauri opcional Rosé Pine (T06, T08). Aceite implementado e verificado no frontend, ponte nativa e AppImage Linux x86_64.
+  - [x] T10.1 — Implementar conexão IPC e estados de carregamento, desconectado, parcial, erro e cache antigo.
+  - [x] T10.2 — Implementar cards por provedor/janela com fonte, modelo/plano/conta quando disponíveis e usado/restante.
+  - [x] T10.3 — Implementar abas CLI, Web e Geral, filtros e representação de cotas compartilhadas sem duplicação.
+  - [x] T10.4 — Implementar atualização manual e configurações compartilhadas com o plugin.
+  - [x] T10.5 — Aplicar tema Rosé Pine, controles nativos acessíveis por teclado e foco visível.
+  - [x] T10.6 — Configurar e gerar AppImage; documentar limitações de distribuição em [DASHBOARD.md](DASHBOARD.md).
+  Progresso: bridge Tauri valida método, contrato, permissões do socket, tamanho/quadro, timeout e resposta; interface consulta sem bloquear GTK nem acessar provedores. Testes Vitest, lint, build frontend e `cargo check` do shell passaram. Build AppImage: `QuotaBar_0.1.0_amd64.AppImage` (104,10 MiB). O AppImage aplica o fallback WebKitGTK recomendado para o erro GBM observado; detalhes e opção de override em [DASHBOARD.md](DASHBOARD.md). Filtros Web dependem de fontes web futuras (T11/T12); campos ausentes seguem N/D.
 - [ ] T11 — Investigar web separadamente (T09). Aceite: fontes autorizadas e compartilhamento comprovado.
   - [ ] T11.1 — Investigar documentação e mecanismos oficiais/autorizados de cada fonte web.
   - [ ] T11.2 — Avaliar escopo de conta, estabilidade, limites, autenticação e permissões; não extrair cookies automaticamente.
