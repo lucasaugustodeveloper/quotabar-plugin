@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=QuotaBar daemon
+Comment=Start the local QuotaBar quota monitor for this session
+Exec=systemctl --user start quotabar.service
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

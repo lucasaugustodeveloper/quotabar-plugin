@@ -2,7 +2,7 @@
 Monitor local de cotas de IA com plugin nativo do painel XFCE como interface principal e dashboard opcional. Linux/XFCE primeiro, arquitetura portátil. CLI primeiro (Codex, Claude Code, Gemini CLI);
 
 ## Estado
-T01 registrou o protocolo Codex e compilou a ABI GTK3/libxfce4panel; a prova visual no painel XFCE real continua pendente. T02 fornece a estrutura inicial do workspace Rust, plugin C/Meson e dashboard Tauri/React opcional. As integrações de cotas ainda não foram implementadas.
+T01 registrou o protocolo Codex e a compilação da ABI GTK3/libxfce4panel; T07/T09 validaram o plugin visualmente em sessão XFCE real. O adapter Codex está implementado; Claude e Gemini ficam fora do primeiro release. A validação final da coleta Codex deve ocorrer com sessão autorizada no alvo de distribuição.
 
 ## Desenvolvimento previsto
 Rust estável, Cargo, Node.js 26.14.0 LTS, pnpm 11, Tauri 2 (dashboard opcional), compilador C, GTK3, libxfce4panel, json-glib, Meson, Ninja, pkg-config e dependências nativas da distribuição. Consulte https://v2.tauri.app/start/prerequisites/ para a lista do Tauri por distribuição; este projeto não instala dependências globais automaticamente. No ambiente do spike foram observados Rust 1.97.1, Node 26.8.2, pnpm 11.13.1, GTK 3.24.52, libxfce4panel 4.20.8, json-glib 1.10.8 e Ninja 1.13.2. Meson não está instalado no sistema; setup, compilação e testes locais foram validados com Meson 1.12.1 temporário em `/tmp`.
@@ -39,9 +39,13 @@ cargo run -p quotabar-cli -- status
 cargo run -p quotabar-cli -- refresh
 ```
 
-O daemon usa `$XDG_RUNTIME_DIR/quotabar/`; exige o diretório de runtime existente, privado e pertencente ao usuário atual. O daemon roda sem clientes de UI e deve ser iniciado pelo supervisor da sessão; a configuração de autostart ainda não foi implementada. O comando de diagnóstico não inicia processos automaticamente.
+O daemon usa `$XDG_RUNTIME_DIR/quotabar/`; exige o diretório de runtime existente, privado e pertencente ao usuário atual. No pacote Arch, um serviço `systemd --user` é iniciado automaticamente pelo autostart da sessão XFCE. O comando de diagnóstico não inicia processos automaticamente.
 
 O setup Meson falha explicitamente se `gtk+-3.0`, `libxfce4panel-2.0`, `json-glib-1.0` ou `gio-unix-2.0` não estiver disponível no `pkg-config`. O build Tauri completo também requer as dependências nativas listadas na documentação oficial do Tauri para a distribuição local; o dashboard segue opcional e não é dependência do daemon nem do plugin.
+
+## Distribuição
+
+O primeiro pacote alvo é Arch Linux/Manjaro x86_64. O pacote Arch integra plugin XFCE, daemon e CLI; o dashboard AppImage permanece opcional. O plugin é compilado para a ABI XFCE local, portanto não é um binário universal entre distribuições. Consulte [docs/DISTRIBUTION-ARCH.md](docs/DISTRIBUTION-ARCH.md). O código usa [licença não comercial](LICENSE) com [termos adicionais](LICENSE-ADDITIONAL-TERMS.md) para redistribuição gratuita do código-fonte modificado; não é uma licença open source aprovada pela OSI.
 
 ## Interfaces
 O plugin exibe cotas permanentemente no painel, sem abrir janelas. O daemon Rust fornece snapshots para o plugin, CLI e dashboard. GenMon é apenas uma prova de conceito opcional. Consulte docs/PANEL.md e ADR-002.

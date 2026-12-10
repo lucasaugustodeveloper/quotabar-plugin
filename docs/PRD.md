@@ -14,9 +14,9 @@ Monitorar cotas reais das assinaturas de IA, com foco em ferramentas CLI. Execut
 ## Não funcionais
 Baixo consumo de recursos, credenciais protegidas, sem chamadas de inferência para medir uso, isolamento de falhas por provedor, compatibilidade testável e acessibilidade.
 ## Escopo posterior
-Notificações 75/90/100% de consumo e reset, autostart, temas Moon/Dawn, histórico SQLite, múltiplas contas, novos provedores, Windows/macOS. Web após MVP CLI.
+Notificações 75/90/100% de consumo e reset, temas Moon/Dawn, histórico SQLite, múltiplas contas, adapters Claude Code e Gemini CLI, Windows/macOS. Web após MVP CLI. O pacote Arch inicial configura autostart do daemon na sessão XFCE.
 ## Aceitação MVP
-No XFCE, três provedores podem ser configurados; dados reais disponíveis aparecem com fonte e horário; ausência não vira zero; falha não apaga último resultado válido; nenhuma credencial aparece em logs; plugin adicionável pelo painel XFCE, cotas legíveis sem clique, dashboard fechado não interrompe coleta, menu de propriedades funcional.
+No release inicial Arch/Manjaro, Codex CLI pode ser configurado; dados disponíveis aparecem com fonte e horário; ausência não vira zero; falha não apaga último resultado válido; nenhuma credencial aparece em logs; plugin adicionável pelo painel XFCE, cotas legíveis sem clique, dashboard fechado não interrompe coleta, menu de propriedades funcional. Claude e Gemini ficam como provedores futuros até seus adapters serem implementados.
 
 - RF10: permitir ocultar provedores/janelas, escolher modelo quando houver várias cotas e ajustar modo compacto/detalhado.
 - RF11: daemon único por usuário; plugin e dashboard consomem o mesmo snapshot local.

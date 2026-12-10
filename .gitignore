@@ -9,3 +9,5 @@ build/
 __pycache__/
 *.tsbuildinfo
 apps/desktop/src-tauri/gen/
+/packaging/arch/*.pkg.tar.zst
+/packaging/arch/*.tar.gz

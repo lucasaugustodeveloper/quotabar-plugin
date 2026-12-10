@@ -9,6 +9,8 @@
     "build": "cargo build --workspace && pnpm --filter @quotabar/desktop build",
     "lint": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm --filter @quotabar/desktop lint",
     "typecheck": "pnpm --filter @quotabar/desktop typecheck",
-    "test": "python3 tests/t02_scaffold_smoke.py && cargo test --workspace && pnpm --filter @quotabar/desktop test"
+    "test": "python3 tests/t02_scaffold_smoke.py && cargo test --workspace && pnpm --filter @quotabar/desktop test",
+    "version:check": "bash scripts/check-version-consistency.sh",
+    "build:arch-package": "bash scripts/build-arch-package.sh"
   }
 }

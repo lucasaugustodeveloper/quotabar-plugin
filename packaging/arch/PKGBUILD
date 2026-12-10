@@ -1,0 +1,63 @@
+pkgname=quotabar
+pkgver=0.1.0
+pkgrel=3
+pkgdesc='XFCE panel plugin and local Codex quota monitor'
+arch=('x86_64')
+url='https://github.com/lucasaugustodeveloper/quotabar-plugin'
+license=('custom:QBNCL-1.0')
+depends=('gcc-libs' 'glibc' 'glib2' 'gtk3' 'json-glib' 'systemd' 'xfce4-panel')
+makedepends=('cargo' 'git' 'gzip' 'meson' 'ninja' 'pkgconf' 'tar')
+optdepends=('codex: Codex CLI used to read rate limits')
+source=("quotabar-plugin::git+https://github.com/lucasaugustodeveloper/quotabar-plugin.git#tag=v${pkgver}")
+sha256sums=('SKIP')
+
+if [[ -n "${QUOTABAR_LOCAL_ARCHIVE:-}" ]]; then
+  local_source_hash="$(sha256sum "$QUOTABAR_LOCAL_ARCHIVE")"
+  local_source_hash="${local_source_hash%% *}"
+  source=("quotabar-local-${pkgver}-${local_source_hash}.tar.gz::file://${QUOTABAR_LOCAL_ARCHIVE}")
+  sha256sums=("$local_source_hash")
+fi
+
+prepare() {
+  set -o pipefail
+  cd "$srcdir/quotabar-plugin"
+  cargo_home="${XDG_CACHE_HOME:-$HOME/.cache}/quotabar-cargo"
+  CARGO_HOME="$cargo_home" cargo fetch --locked --target x86_64-unknown-linux-gnu
+  tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
+    --exclude-vcs --exclude=target --exclude=node_modules --exclude=dist --exclude=build \
+    -cf - . | gzip -n > "$srcdir/quotabar-${pkgver}-source.tar.gz"
+}
+
+build() {
+  cd "$srcdir/quotabar-plugin"
+
+  ./scripts/check-version-consistency.sh
+  cargo_home="${XDG_CACHE_HOME:-$HOME/.cache}/quotabar-cargo"
+  CARGO_HOME="$cargo_home" \
+    RUSTFLAGS="--remap-path-prefix=$srcdir/quotabar-plugin=/usr/src/debug/quotabar --remap-path-prefix=$srcdir/cargo-home=/usr/src/debug/quotabar-cargo" \
+    cargo build --workspace --release --frozen
+
+  meson setup "$srcdir/build-xfce" plugins/xfce --prefix=/usr --libdir=lib
+  meson compile -C "$srcdir/build-xfce"
+}
+
+package() {
+  cd "$srcdir/quotabar-plugin"
+
+  install -Dm755 target/release/quotabar-daemon "$pkgdir/usr/bin/quotabar-daemon"
+  install -Dm755 target/release/quotabar-cli "$pkgdir/usr/bin/quotabar-cli"
+  DESTDIR="$pkgdir" meson install -C "$srcdir/build-xfce"
+
+  install -Dm644 packaging/arch/quotabar.service \
+    "$pkgdir/usr/lib/systemd/user/quotabar.service"
+  install -Dm644 packaging/arch/quotabar-daemon.desktop \
+    "$pkgdir/usr/share/xdg/autostart/quotabar-daemon.desktop"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE-ADDITIONAL-TERMS.md \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-ADDITIONAL-TERMS.md"
+  install -Dm644 docs/DISTRIBUTION-ARCH.md \
+    "$pkgdir/usr/share/doc/$pkgname/DISTRIBUTION-ARCH.md"
+  install -Dm644 "$srcdir/quotabar-${pkgver}-source.tar.gz" \
+    "$pkgdir/usr/share/doc/$pkgname/source/quotabar-${pkgver}-source.tar.gz"
+}

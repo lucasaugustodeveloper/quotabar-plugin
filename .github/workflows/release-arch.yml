@@ -1,0 +1,34 @@
+name: Arch release package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-arch-x86_64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native Arch package in Arch Linux
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace/packaging/arch \
+            archlinux:base-devel \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed git rust meson ninja pkgconf gtk3 json-glib xfce4-panel systemd
+              useradd --create-home --uid 1001 builder
+              chown -R builder:builder /workspace/packaging/arch /workspace/dist
+              su builder -s /bin/bash -c "makepkg --cleanbuild --noconfirm && cp *.pkg.tar.zst /workspace/dist/"
+            '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quotabar-arch-x86_64
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error

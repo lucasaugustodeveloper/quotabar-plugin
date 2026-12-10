@@ -1,0 +1,11 @@
+[Unit]
+Description=QuotaBar local quota monitor
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/quotabar-daemon
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Restart=on-failure
+RestartSec=2s
+
