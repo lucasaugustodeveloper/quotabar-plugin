@@ -1,12 +1,12 @@
 pkgname=quotabar
 pkgver=0.1.0
-pkgrel=4
-pkgdesc='XFCE panel plugin and local Codex quota monitor'
+pkgrel=5
+pkgdesc='XFCE panel plugin, dashboard, and local Codex quota monitor'
 arch=('x86_64')
 url='https://github.com/lucasaugustodeveloper/quotabar-plugin'
 license=('custom:QBNCL-1.0')
-depends=('gcc-libs' 'glibc' 'glib2' 'gtk3' 'json-glib' 'systemd' 'xfce4-panel')
-makedepends=('cargo' 'git' 'gzip' 'meson' 'ninja' 'pkgconf' 'tar')
+depends=('gcc-libs' 'glibc' 'glib2' 'gtk3' 'json-glib' 'systemd' 'webkit2gtk-4.1' 'xfce4-panel')
+makedepends=('appmenu-gtk-module' 'cargo' 'file' 'git' 'gzip' 'libappindicator-gtk3' 'librsvg' 'meson' 'ninja' 'nodejs' 'openssl' 'pnpm' 'pkgconf' 'tar' 'wget' 'xdotool')
 optdepends=('codex: Codex CLI used to read rate limits')
 source=("quotabar-plugin::git+https://github.com/lucasaugustodeveloper/quotabar-plugin.git#tag=v${pkgver}")
 sha256sums=('SKIP')
@@ -23,6 +23,8 @@ prepare() {
   cd "$srcdir/quotabar-plugin"
   cargo_home="${XDG_CACHE_HOME:-$HOME/.cache}/quotabar-cargo"
   CARGO_HOME="$cargo_home" cargo fetch --locked --target x86_64-unknown-linux-gnu
+  CARGO_HOME="$cargo_home" cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
+  pnpm install --frozen-lockfile
   tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
     --exclude-vcs --exclude=target --exclude=node_modules --exclude=dist --exclude=build \
     -cf - . | gzip -n > "$srcdir/quotabar-${pkgver}-source.tar.gz"
@@ -37,6 +39,12 @@ build() {
     RUSTFLAGS="--remap-path-prefix=$srcdir/quotabar-plugin=/usr/src/debug/quotabar --remap-path-prefix=$srcdir/cargo-home=/usr/src/debug/quotabar-cargo" \
     cargo build --workspace --release --frozen
 
+  (cd apps/desktop && \
+    CARGO_HOME="$cargo_home" \
+    CARGO_NET_OFFLINE=true \
+    RUSTFLAGS="--remap-path-prefix=$srcdir/quotabar-plugin=/usr/src/debug/quotabar --remap-path-prefix=$srcdir/cargo-home=/usr/src/debug/quotabar-cargo" \
+    pnpm exec tauri build --no-bundle)
+
   meson setup "$srcdir/build-xfce" plugins/xfce --prefix=/usr --libdir=lib
   meson compile -C "$srcdir/build-xfce"
 }
@@ -46,12 +54,16 @@ package() {
 
   install -Dm755 target/release/quotabar-daemon "$pkgdir/usr/bin/quotabar-daemon"
   install -Dm755 target/release/quotabar-cli "$pkgdir/usr/bin/quotabar-cli"
+  install -Dm755 apps/desktop/src-tauri/target/release/quotabar-desktop \
+    "$pkgdir/usr/bin/quotabar-desktop"
   DESTDIR="$pkgdir" meson install -C "$srcdir/build-xfce"
 
   install -Dm644 packaging/arch/quotabar.service \
     "$pkgdir/usr/lib/systemd/user/quotabar.service"
   install -Dm644 packaging/arch/quotabar-daemon.desktop \
     "$pkgdir/usr/share/xdg/autostart/quotabar-daemon.desktop"
+  install -Dm644 packaging/arch/quotabar.desktop \
+    "$pkgdir/usr/share/applications/io.quotabar.desktop"
   install -Dm644 LICENSE \
     "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 LICENSE-ADDITIONAL-TERMS.md \

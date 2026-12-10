@@ -2,7 +2,7 @@
 
 ## Alvo inicial
 
-O primeiro pacote é `quotabar` para `x86_64`, voltado a Arch Linux, Manjaro e derivados que tenham XFCE compatível. Ele contém o plugin XFCE, daemon, CLI, serviço `systemd --user`, autostart da sessão e documentação. O dashboard Tauri/AppImage é opcional e distribuído separadamente.
+O primeiro pacote é `quotabar` para `x86_64`, voltado a Arch Linux, Manjaro e derivados que tenham XFCE compatível. Ele contém o plugin XFCE, dashboard Tauri nativo, daemon, CLI, serviço `systemd --user`, autostart da sessão e documentação. O dashboard é iniciado sob demanda pelo menu do plugin ou pelo lançador de aplicativos; não exige instalar um AppImage separado.
 
 O artefato é um pacote nativo Arch (`.pkg.tar.zst`) ou um `PKGBUILD` que compila a partir do código-fonte. Não é um binário universal entre distribuições: o plugin é carregado pelo painel XFCE e depende das ABIs de GTK3 e libxfce4panel. O mesmo `PKGBUILD` pode ser usado em Arch e derivados para compilar contra as bibliotecas instaladas localmente. Um binário pré-compilado deve ser validado para cada ambiente alvo.
 
@@ -12,6 +12,7 @@ A licença aplicada é source-available e não comercial, com termos adicionais 
 
 - `/usr/lib/xfce4/panel/plugins/libquotabar.so` e entrada de plugin XFCE;
 - `/usr/bin/quotabar-daemon` e `/usr/bin/quotabar-cli`;
+- `/usr/bin/quotabar-desktop` e `/usr/share/applications/io.quotabar.desktop`;
 - `/usr/lib/systemd/user/quotabar.service`;
 - `/usr/share/xdg/autostart/quotabar-daemon.desktop`, que inicia o serviço na sessão gráfica;
 - ícone, documentos de licença e arquivo-fonte correspondente em `/usr/share/doc/quotabar/source/`.
@@ -28,7 +29,7 @@ O plugin pode ser adicionado pelo menu **Itens do painel → Adicionar**. Codex 
 
 ## Dependências de build
 
-Em Arch/Manjaro, instale Rust/Cargo, Meson, Ninja, `pkgconf`, GTK3, `xfce4-panel`, json-glib e as ferramentas base-devel. O `PKGBUILD` declara as dependências de compilação e runtime. `codex` é opcional porque é instalado e autenticado separadamente pelo usuário.
+Em Arch/Manjaro, instale Rust/Cargo, Node.js 26, pnpm, Meson, Ninja, `pkgconf`, GTK3, WebKitGTK 4.1, `xfce4-panel`, json-glib e as ferramentas base-devel. O `PKGBUILD` declara dependências de compilação e runtime; WebKitGTK 4.1 é runtime do dashboard. `codex` é opcional porque é instalado e autenticado separadamente pelo usuário.
 
 ## Build local
 
@@ -58,9 +59,9 @@ sudo pacman -R quotabar
 
 A remoção preserva as preferências em `~/.config/quotabar`; remova-as manualmente apenas se também quiser apagar suas configurações locais.
 
-## Dashboard opcional
+## Dashboard incluído
 
-O AppImage é publicado como artefato separado. Ele não contém o plugin nem o daemon. Instale o AppImage como `~/.local/share/quotabar/QuotaBar.AppImage` e copie `packaging/dashboard/quotabar-desktop` para `~/.local/bin/quotabar-desktop`; o diretório precisa estar no `PATH`. O dashboard continua dependendo do WebKitGTK e das bibliotecas gráficas suportadas pelo Tauri.
+O pacote instala o executável Tauri compilado sem bundle em `/usr/bin/quotabar-desktop`, integrado ao lançador do XFCE e ao menu de contexto do plugin. Pacman instala a dependência de runtime WebKitGTK 4.1 junto com o pacote. Um AppImage pode continuar sendo gerado para distribuição alternativa, mas não é necessário para usuários do pacote Arch.
 
 ## Preparação da publicação
 
@@ -68,7 +69,7 @@ O AppImage é publicado como artefato separado. Ele não contém o plugin nem o 
 2. Atualize o `pkgver` e incremente `pkgrel` quando mudar apenas o empacotamento.
 3. Execute o build em Arch x86_64 limpo e valide o conteúdo com `pacman -Qlp`.
 4. Instale o pacote em uma VM Arch e Manjaro XFCE; valide iniciar sessão, plugin, daemon, socket, reinício e remoção.
-5. Publique o pacote, PKGBUILD, AppImage opcional, fontes correspondentes, SHA-256, notas de versão e instruções.
+5. Publique o pacote, PKGBUILD, fontes correspondentes, SHA-256, notas de versão e instruções. Se desejado, publique também o AppImage como alternativa independente.
 6. Inclua `LICENSE` e `LICENSE-ADDITIONAL-TERMS.md` no fonte, pacote e arquivos distribuídos.
 
 O plugin XFCE continua dependente da versão/ABI disponível no sistema. Não anunciar suporte garantido a todo derivado Arch sem smoke test específico.

@@ -22,7 +22,7 @@ jobs:
             -w /workspace/packaging/arch \
             archlinux:base-devel \
             bash -euo pipefail -c '
-              pacman -Syu --noconfirm --needed git rust meson ninja pkgconf gtk3 json-glib xfce4-panel systemd
+              pacman -Syu --noconfirm --needed appmenu-gtk-module file git libappindicator-gtk3 librsvg meson ninja nodejs openssl pnpm pkgconf rust tar wget xdotool gtk3 json-glib webkit2gtk-4.1 xfce4-panel systemd
               useradd --create-home --uid 1001 builder
               chown -R builder:builder /workspace/packaging/arch /workspace/dist
               su builder -s /bin/bash -c "makepkg --cleanbuild --noconfirm && cp *.pkg.tar.zst /workspace/dist/"

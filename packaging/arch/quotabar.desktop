@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=QuotaBar
+Comment=View local AI provider quota usage
+Exec=quotabar-desktop
+Icon=quotabar
+Terminal=false
+Categories=Utility;System;

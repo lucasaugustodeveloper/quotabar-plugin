@@ -1,6 +1,8 @@
-# Dashboard Tauri opcional
+# Dashboard Tauri
 
 O dashboard é um cliente do mesmo daemon local consumido pelo plugin XFCE. Ele não inicia coleta de provedores, não lê credenciais e não mantém um cache próprio. Fechar a janela não encerra o daemon.
+
+No pacote Arch/Manjaro, o dashboard acompanha o plugin em `/usr/bin/quotabar-desktop` e usa WebKitGTK 4.1 instalado pelo gerenciador de pacotes. O AppImage abaixo é uma alternativa para distribuição independente.
 
 ## Desenvolvimento e verificações
 
