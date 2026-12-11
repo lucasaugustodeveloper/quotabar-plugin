@@ -21,7 +21,7 @@ Se `build/xfce` já estiver configurado, use `meson configure build/xfce --prefi
 
 O setup falha se alguma dependência nativa não estiver disponível no `pkg-config`.
 
-O ícone `quotabar.png` da raiz é instalado no tema `hicolor` e usado pelo item de menu para abrir o dashboard e pela entrada `.desktop` do plugin.
+Os ícones em `assets/icons/` são instalados no tema `hicolor`. `quotabar.png` é usado pelo item de menu e pela entrada `.desktop`; os três ícones de provedores aparecem diretamente no painel.
 
 ## Instalação reproduzível em staging
 

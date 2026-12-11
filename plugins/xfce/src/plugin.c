@@ -177,24 +177,28 @@ snapshot_tooltip (const QuotaBarPlugin *state)
 static GtkWidget *
 render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
                  gboolean stale, gboolean compact, gboolean show_remaining,
-                 JsonObject *settings)
+                 JsonObject *settings, gint panel_size)
 {
   GtkWidget *provider_box = gtk_box_new (compact ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL,
                                         compact ? 5 : 1);
   GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
-  GtkWidget *badge = gtk_label_new (quota_panel_provider_mark (provider_id));
+  gchar *icon_name = g_strdup_printf ("quotabar-%s", provider_id);
+  GtkWidget *badge = gtk_image_new_from_icon_name (icon_name, GTK_ICON_SIZE_MENU);
   GtkWidget *title = gtk_label_new (quota_panel_provider_name (provider_id));
   gchar *tip = quota_panel_provider_tooltip (provider, stale);
   guint count = provider == NULL ? 0 : quota_provider_usage_get_window_count (provider);
   guint i;
 
-  gtk_style_context_add_class (gtk_widget_get_style_context (badge), "provider-badge");
-  if (g_strcmp0 (provider_id, "codex") == 0)
-    gtk_style_context_add_class (gtk_widget_get_style_context (badge), "provider-codex");
-  else if (g_strcmp0 (provider_id, "claude") == 0)
-    gtk_style_context_add_class (gtk_widget_get_style_context (badge), "provider-claude");
-  else if (g_strcmp0 (provider_id, "gemini") == 0)
-    gtk_style_context_add_class (gtk_widget_get_style_context (badge), "provider-gemini");
+  /* Keep the mark square and leave room for text at small panel sizes. */
+  gint badge_size = CLAMP (panel_size - 8, 16, 24);
+  gtk_image_set_pixel_size (GTK_IMAGE (badge), badge_size);
+  gtk_widget_set_size_request (badge, badge_size, badge_size);
+  gtk_widget_set_halign (badge, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (badge, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (heading, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (provider_box, GTK_ALIGN_CENTER);
+  g_free (icon_name);
+
   gtk_widget_set_tooltip_text (heading, tip);
   gtk_widget_set_tooltip_text (badge, tip);
   gtk_widget_set_tooltip_text (title, tip);
@@ -273,7 +277,8 @@ render_snapshot (QuotaBarPlugin *state)
         continue;
       provider = quota_usage_snapshot_get_provider (state->snapshot, provider_id);
       provider_box = render_provider (provider_id, provider, state->stale, compact,
-                                      show_remaining, settings);
+                                      show_remaining, settings,
+                                      xfce_panel_plugin_get_size (state->plugin));
       gtk_box_pack_start (GTK_BOX (state->root), provider_box, FALSE, FALSE, 0);
     }
   gtk_widget_show_all (state->root);
@@ -759,6 +764,7 @@ on_panel_size_changed (XfcePanelPlugin *plugin, gint size, gpointer user_data)
   gtk_widget_set_size_request (state->root,
                                orientation == GTK_ORIENTATION_HORIZONTAL ? -1 : size,
                                orientation == GTK_ORIENTATION_VERTICAL ? -1 : size);
+  render_snapshot (state);
   return TRUE;
 }
 
@@ -824,11 +830,7 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
     state->screen = gtk_widget_get_screen (state->root);
     GError *css_error = NULL;
     gtk_css_provider_load_from_data (state->css_provider,
-      ".provider-badge { font-weight: bold; padding: 0 3px; border-radius: 4px; }"
       ".quotabar-panel label { font-size: 10px; }"
-      ".provider-codex { background-color: #6e6a86; color: #e0def4; }"
-      ".provider-claude { background-color: #ebbcba; color: #191724; }"
-      ".provider-gemini { background-color: #9ccfd8; color: #191724; }"
       "progressbar.usage-low progress { background-color: #9ccfd8; }"
       "progressbar.usage-medium progress { background-color: #f6c177; }"
       "progressbar.usage-high progress { background-color: #eb6f92; }",

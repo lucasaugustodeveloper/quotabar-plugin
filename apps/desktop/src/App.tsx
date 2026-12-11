@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import brandIcon from '../../../quotabar.png';
+import brandIcon from '../../../assets/icons/quotabar.png';
 import type {
   DashboardSettings,
   DashboardState,

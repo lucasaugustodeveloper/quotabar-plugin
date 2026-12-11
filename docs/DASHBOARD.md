@@ -27,7 +27,7 @@ Em Linux x86_64 com as dependências nativas do Tauri/WebKitGTK instaladas:
 pnpm --filter @quotabar/desktop build:appimage
 ```
 
-O bundle sai em `apps/desktop/src-tauri/target/release/bundle/appimage/`. A configuração atual direciona o empacotamento para AppImage e usa `quotabar.png` da raiz como ícone do app e marca no cabeçalho. O bundle validado neste ambiente foi `QuotaBar_0.1.0_amd64.AppImage` (104,10 MiB).
+O bundle sai em `apps/desktop/src-tauri/target/release/bundle/appimage/`. A configuração atual direciona o empacotamento para AppImage e usa `assets/icons/quotabar.png` como marca no cabeçalho. O ícone do bundle fica em `apps/desktop/src-tauri/icons/icon.png`. O bundle validado neste ambiente foi `QuotaBar_0.1.0_amd64.AppImage` (104,10 MiB).
 
 O AppImage é específico para Linux x86_64 e não torna o plugin XFCE portátil. O dashboard ainda depende das bibliotecas gráficas nativas suportadas pela combinação de distribuição, GTK e WebKitGTK instalada. Outras arquiteturas e sistemas operacionais precisam de builds próprios. O plugin continua sendo a interface principal; o dashboard é complementar.
 
