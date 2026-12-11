@@ -25,7 +25,7 @@ use quotabar_providers::{ProviderScheduler, SchedulerConfig};
 use serde_json::Value;
 
 const SOCKET_NAME: &str = "daemon.sock";
-const REFRESH_TICK: Duration = Duration::from_mins(1);
+const REFRESH_TICK: Duration = Duration::from_secs(5);
 
 /// Shared cache and settings used by IPC requests and background refreshes.
 pub struct DaemonState {

@@ -14,7 +14,8 @@
       {
         "title": "QuotaBar",
         "width": 900,
-        "height": 650
+        "height": 1000,
+        "resizable": false
       }
     ],
     "security": {

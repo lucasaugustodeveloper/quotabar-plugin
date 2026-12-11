@@ -19,6 +19,12 @@ O modo `dev` abre o frontend sem o runtime Tauri; nesse modo o painel mostra o e
 
 O dashboard consulta snapshots e preferências ao abrir e a cada 15 segundos. O botão **Atualizar agora** solicita uma atualização ao daemon e recarrega os dados. O intervalo de coleta automática continua compartilhado com o plugin e é aplicado pelo daemon.
 
+O daemon verifica a coleta pendente a cada 5 segundos, inclusive quando o intervalo configurado é de 1 minuto. Falhas e limites da fonte ainda podem adiar uma nova tentativa pelo backoff; o plugin lê o mesmo snapshot do daemon a cada 5 segundos.
+
+A janela abre em **Configurações**, com cabeçalho, navegação superior, controles gerais e provedores em linhas. As barras de cada provedor ficam uma abaixo da outra. **Visão Geral** mantém os filtros CLI/Web/Geral e os cartões de cotas. O menu lateral da referência visual fica para uma etapa posterior. Os valores exibidos continuam vindo apenas do snapshot do daemon.
+
+A janela nativa tem tamanho fixo de 900 × 1000 pixels. Quando o conteúdo excede essa área, a rolagem ocorre dentro do dashboard.
+
 ## Gerar AppImage
 
 Em Linux x86_64 com as dependências nativas do Tauri/WebKitGTK instaladas:

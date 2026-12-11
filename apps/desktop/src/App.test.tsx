@@ -14,6 +14,20 @@ const settings: DashboardSettings = {
 };
 
 describe('dashboard', () => {
+  it('opens the reference settings layout without a side menu or sample quotas', () => {
+    const markup = renderToStaticMarkup(
+      <DashboardView
+        state="ready"
+        snapshot={{ updatedAt: null, stale: false, providers: [] }}
+        settings={settings}
+        activeTab="all"
+      />,
+    );
+    expect(markup).toContain('Configurações Gerais');
+    expect(markup).toContain('Provedores');
+    expect(markup).not.toContain('sidebar');
+    expect(markup).not.toContain('65%');
+  });
   it('shows a loading state without fabricating quota data', () => {
     const markup = renderToStaticMarkup(
       <DashboardView
@@ -177,6 +191,7 @@ describe('dashboard', () => {
         snapshot={snapshot}
         settings={{ ...settings, visibleProviders: ['codex'] }}
         activeTab="cli"
+        page="overview"
       />,
     );
     expect(cliMarkup).toContain('Codex');
@@ -195,6 +210,7 @@ describe('dashboard', () => {
         snapshot={snapshot}
         settings={settings}
         activeTab="all"
+        page="overview"
       />,
     );
     expect(markup).toContain('Dados desatualizados');

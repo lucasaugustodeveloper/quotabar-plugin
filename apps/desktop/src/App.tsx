@@ -28,6 +28,8 @@ interface DashboardViewProps {
   snapshot: Snapshot | null;
   settings: DashboardSettings;
   activeTab: DashboardTab;
+  page?: 'overview' | 'settings';
+  onPageChange?: (page: 'overview' | 'settings') => void;
   onTabChange?: (tab: DashboardTab) => void;
   onRefresh?: () => void;
   onSettingsChange?: (patch: Partial<DashboardSettings>) => void;
@@ -39,14 +41,25 @@ export function DashboardView({
   snapshot,
   settings,
   activeTab,
+  page = 'settings',
+  onPageChange,
   onTabChange,
   onRefresh,
   onSettingsChange,
   refreshing = false,
 }: DashboardViewProps) {
   const providers = (snapshot?.providers ?? [])
-    .filter((usage) => settings.visibleProviders.includes(usage.provider))
-    .filter((usage) => activeTab === 'all' || usage.source === activeTab)
+    .filter(
+      (usage) =>
+        page === 'settings' ||
+        settings.visibleProviders.includes(usage.provider),
+    )
+    .filter(
+      (usage) =>
+        page === 'settings' ||
+        activeTab === 'all' ||
+        usage.source === activeTab,
+    )
     .sort(
       (left, right) =>
         settings.providerOrder.indexOf(left.provider) -
@@ -73,7 +86,10 @@ export function DashboardView({
       <header className="topbar">
         <div className="brand">
           <img className="brand-mark" src={brandIcon} alt="" />
-          <h1>QuotaBar</h1>
+          <div>
+            <h1>QuotaBar</h1>
+            <p>Configuração das cotas de IA</p>
+          </div>
         </div>
         <button
           className="primary-button"
@@ -85,30 +101,57 @@ export function DashboardView({
         </button>
       </header>
 
-      <nav className="tabs" aria-label="Fontes de cotas">
-        {(['cli', 'web', 'all'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            className={activeTab === tab ? 'tab active' : 'tab'}
-            aria-pressed={activeTab === tab}
-            onClick={() => onTabChange?.(tab)}
-          >
-            {tab === 'all' ? 'Geral' : tab.toUpperCase()}
-          </button>
-        ))}
-        <span className="tab-spacer" />
-        <label className="remaining-toggle">
-          <input
-            type="checkbox"
-            checked={settings.showRemaining}
-            onChange={(event) =>
-              onSettingsChange?.({ showRemaining: event.currentTarget.checked })
-            }
-          />
-          Mostrar restante
-        </label>
+      <nav className="main-nav" aria-label="Navegação principal">
+        <button
+          type="button"
+          className={
+            page === 'overview' ? 'main-nav-item active' : 'main-nav-item'
+          }
+          aria-current={page === 'overview' ? 'page' : undefined}
+          onClick={() => onPageChange?.('overview')}
+        >
+          Visão Geral
+        </button>
+        <button
+          type="button"
+          className={
+            page === 'settings' ? 'main-nav-item active' : 'main-nav-item'
+          }
+          aria-current={page === 'settings' ? 'page' : undefined}
+          onClick={() => onPageChange?.('settings')}
+        >
+          Configurações
+        </button>
       </nav>
+
+      {page === 'overview' && (
+        <nav className="tabs" aria-label="Fontes de cotas">
+          {(['cli', 'web', 'all'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              className={activeTab === tab ? 'tab active' : 'tab'}
+              aria-pressed={activeTab === tab}
+              onClick={() => onTabChange?.(tab)}
+            >
+              {tab === 'all' ? 'Geral' : tab.toUpperCase()}
+            </button>
+          ))}
+          <span className="tab-spacer" />
+          <label className="remaining-toggle">
+            <input
+              type="checkbox"
+              checked={settings.showRemaining}
+              onChange={(event) =>
+                onSettingsChange?.({
+                  showRemaining: event.currentTarget.checked,
+                })
+              }
+            />
+            Mostrar restante
+          </label>
+        </nav>
+      )}
 
       {snapshot?.stale && (
         <div className="notice stale-notice" role="status">
@@ -129,79 +172,151 @@ export function DashboardView({
         </div>
       )}
 
-      <section className="provider-grid" aria-label="Cotas por provedor">
-        {providers.map((usage) => (
-          <ProviderCard
-            key={`${usage.provider}-${usage.source}`}
-            usage={usage}
-            settings={settings}
-            onSettingsChange={onSettingsChange}
-            sharedSeen={sharedSeen}
-          />
-        ))}
+      {page === 'settings' && (
+        <section className="general-card" aria-labelledby="general-title">
+          <h2 id="general-title">Configurações Gerais</h2>
+          <p>Defina a apresentação e a atualização das cotas do QuotaBar.</p>
+          <div className="general-controls">
+            <label className="switch-setting">
+              <input
+                type="checkbox"
+                checked={settings.compact}
+                onChange={(event) =>
+                  onSettingsChange?.({ compact: event.currentTarget.checked })
+                }
+              />
+              <span>
+                <strong>Modo compacto</strong>
+                <small>Reduz os detalhes exibidos nos cartões.</small>
+              </span>
+            </label>
+            <label className="switch-setting">
+              <input
+                type="checkbox"
+                checked={settings.showRemaining}
+                onChange={(event) =>
+                  onSettingsChange?.({
+                    showRemaining: event.currentTarget.checked,
+                  })
+                }
+              />
+              <span>
+                <strong>Mostrar restante</strong>
+                <small>Mostra a cota disponível em vez do consumo.</small>
+              </span>
+            </label>
+            <label className="interval-setting">
+              Intervalo de atualização
+              <select
+                value={settings.refreshIntervalSeconds}
+                onChange={(event) =>
+                  onSettingsChange?.({
+                    refreshIntervalSeconds: Number(event.currentTarget.value),
+                  })
+                }
+              >
+                <option value={60}>1 minuto</option>
+                <option value={300}>5 minutos</option>
+                <option value={600}>10 minutos</option>
+                <option value={1800}>30 minutos</option>
+                <option value={3600}>60 minutos</option>
+              </select>
+            </label>
+          </div>
+        </section>
+      )}
+
+      <section
+        className={
+          page === 'settings'
+            ? 'providers-section settings-providers'
+            : 'providers-section'
+        }
+        aria-label="Cotas por provedor"
+      >
+        {page === 'settings' && (
+          <div className="providers-heading">
+            <h2>Provedores</h2>
+            <p>Configure os provedores de IA que deseja monitorar.</p>
+          </div>
+        )}
+        <div className="provider-grid">
+          {providers.map((usage) => (
+            <ProviderCard
+              key={`${usage.provider}-${usage.source}`}
+              usage={usage}
+              settings={settings}
+              onSettingsChange={onSettingsChange}
+              sharedSeen={sharedSeen}
+              showVisibility={page === 'settings'}
+            />
+          ))}
+        </div>
       </section>
 
-      <section className="preferences" aria-labelledby="preferences-title">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">PREFERÊNCIAS</p>
-            <h2 id="preferences-title">Compartilhadas com o painel</h2>
+      {page === 'overview' && (
+        <section className="preferences" aria-labelledby="preferences-title">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">PREFERÊNCIAS</p>
+              <h2 id="preferences-title">Compartilhadas com o painel</h2>
+            </div>
           </div>
-        </div>
-        <div className="preference-row">
-          <fieldset className="provider-visibility">
-            <legend>Provedores visíveis</legend>
-            {(['codex', 'claude', 'gemini'] as const).map((provider) => (
-              <label key={provider}>
-                <input
-                  type="checkbox"
-                  checked={settings.visibleProviders.includes(provider)}
-                  onChange={(event) => {
-                    const visibleProviders = event.currentTarget.checked
-                      ? [...settings.visibleProviders, provider]
-                      : settings.visibleProviders.filter(
-                          (item) => item !== provider,
-                        );
-                    onSettingsChange?.({ visibleProviders });
-                  }}
-                />
-                {providerNames[provider]}
-              </label>
-            ))}
-          </fieldset>
-          <label className="compact-setting">
-            <input
-              type="checkbox"
-              checked={settings.compact}
-              onChange={(event) =>
-                onSettingsChange?.({ compact: event.currentTarget.checked })
-              }
-            />
-            Modo compacto
-          </label>
-          <label className="interval-setting">
-            Atualização automática
-            <select
-              value={settings.refreshIntervalSeconds}
-              onChange={(event) =>
-                onSettingsChange?.({
-                  refreshIntervalSeconds: Number(event.currentTarget.value),
-                })
-              }
-            >
-              <option value={60}>1 minuto</option>
-              <option value={300}>5 minutos</option>
-              <option value={600}>10 minutos</option>
-              <option value={1800}>30 minutos</option>
-              <option value={3600}>60 minutos</option>
-            </select>
-          </label>
-        </div>
-        <p className="settings-hint">
-          As alterações são salvas pelo daemon e também aparecem nas
-          propriedades do plugin XFCE.
-        </p>
-      </section>
+          <div className="preference-row">
+            <fieldset className="provider-visibility">
+              <legend>Provedores visíveis</legend>
+              {(['codex', 'claude', 'gemini'] as const).map((provider) => (
+                <label key={provider}>
+                  <input
+                    type="checkbox"
+                    checked={settings.visibleProviders.includes(provider)}
+                    onChange={(event) => {
+                      const visibleProviders = event.currentTarget.checked
+                        ? [...settings.visibleProviders, provider]
+                        : settings.visibleProviders.filter(
+                            (item) => item !== provider,
+                          );
+                      onSettingsChange?.({ visibleProviders });
+                    }}
+                  />
+                  {providerNames[provider]}
+                </label>
+              ))}
+            </fieldset>
+            <label className="compact-setting">
+              <input
+                type="checkbox"
+                checked={settings.compact}
+                onChange={(event) =>
+                  onSettingsChange?.({ compact: event.currentTarget.checked })
+                }
+              />
+              Modo compacto
+            </label>
+            <label className="interval-setting">
+              Atualização automática
+              <select
+                value={settings.refreshIntervalSeconds}
+                onChange={(event) =>
+                  onSettingsChange?.({
+                    refreshIntervalSeconds: Number(event.currentTarget.value),
+                  })
+                }
+              >
+                <option value={60}>1 minuto</option>
+                <option value={300}>5 minutos</option>
+                <option value={600}>10 minutos</option>
+                <option value={1800}>30 minutos</option>
+                <option value={3600}>60 minutos</option>
+              </select>
+            </label>
+          </div>
+          <p className="settings-hint">
+            As alterações são salvas pelo daemon e também aparecem nas
+            propriedades do plugin XFCE.
+          </p>
+        </section>
+      )}
 
       <footer className="dashboard-footer">
         <span>
@@ -233,11 +348,13 @@ function ProviderCard({
   settings,
   onSettingsChange,
   sharedSeen,
+  showVisibility,
 }: {
   usage: ProviderUsage;
   settings: DashboardSettings;
   onSettingsChange?: (patch: Partial<DashboardSettings>) => void;
   sharedSeen: Set<string>;
+  showVisibility: boolean;
 }) {
   const visibleWindows = usage.windows
     .filter(
@@ -292,6 +409,23 @@ function ProviderCard({
           <i className="status-dot" />
           {statusLabel}
         </span>
+        {showVisibility && (
+          <label className="provider-toggle">
+            <input
+              type="checkbox"
+              checked={settings.visibleProviders.includes(usage.provider)}
+              onChange={(event) => {
+                const visibleProviders = event.currentTarget.checked
+                  ? [...settings.visibleProviders, usage.provider]
+                  : settings.visibleProviders.filter(
+                      (item) => item !== usage.provider,
+                    );
+                onSettingsChange?.({ visibleProviders });
+              }}
+            />
+            <span>Mostrar</span>
+          </label>
+        )}
       </header>
       {(usage.account || models.length > 1) && (
         <div className="account-row">
@@ -454,6 +588,7 @@ export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [settings, setSettings] = useState(defaultSettings);
   const [activeTab, setActiveTab] = useState<DashboardTab>('all');
+  const [page, setPage] = useState<'overview' | 'settings'>('settings');
   const [refreshing, setRefreshing] = useState(false);
   const hasSnapshot = useRef(false);
 
@@ -510,6 +645,8 @@ export function App() {
       snapshot={snapshot}
       settings={settings}
       activeTab={activeTab}
+      page={page}
+      onPageChange={setPage}
       onTabChange={setActiveTab}
       onRefresh={onRefresh}
       onSettingsChange={onSettingsChange}
