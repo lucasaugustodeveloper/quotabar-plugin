@@ -26,6 +26,11 @@ typedef struct
 
 static const gchar *provider_ids[] = { "codex", "claude", "gemini" };
 
+static void settings_background_received (QuotaIpcClient *client,
+                                         const gchar *settings_json,
+                                         const GError *error,
+                                         gpointer user_data);
+
 static JsonObject *
 settings_object (const QuotaBarPlugin *state, JsonParser **parser_out)
 {
@@ -292,6 +297,7 @@ snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
       state->stale = quota_usage_snapshot_is_stale (snapshot);
     }
   render_snapshot (state);
+  quota_ipc_client_request_settings (state->ipc, settings_background_received, state);
 }
 
 static gboolean
@@ -854,7 +860,6 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
   g_signal_connect (plugin, "orientation-changed", G_CALLBACK (on_panel_orientation_changed), state);
   g_signal_connect (plugin, "free-data", G_CALLBACK (on_free_data), state);
 
-  quota_ipc_client_request_settings (state->ipc, settings_background_received, state);
   poll_daemon (state);
   state->poll_source = g_timeout_add_seconds (5, poll_daemon, state);
 }
