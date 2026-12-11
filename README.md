@@ -4,6 +4,35 @@ Monitor local de cotas de IA com plugin nativo do painel XFCE como interface pri
 ## Estado
 T01 registrou o protocolo Codex e a compilação da ABI GTK3/libxfce4panel; T07/T09 validaram o plugin visualmente em sessão XFCE real. O adapter Codex está implementado; Claude e Gemini ficam fora do primeiro release. A validação final da coleta Codex deve ocorrer com sessão autorizada no alvo de distribuição.
 
+## Instalação no Arch Linux/Manjaro
+
+O pacote inicial é para **x86_64 com XFCE**. Ele instala o plugin nativo do painel, o daemon, a CLI e o dashboard. Para gerar o pacote a partir deste repositório, instale as dependências de compilação descritas em [docs/DISTRIBUTION-ARCH.md](docs/DISTRIBUTION-ARCH.md) e execute, como usuário comum, na raiz do projeto:
+
+```sh
+pnpm version:check
+pnpm build:arch-package
+sudo pacman -U packaging/arch/quotabar-*.pkg.tar.zst
+```
+
+O `makepkg` pode pedir para instalar dependências de build. O módulo XFCE usa a ABI das bibliotecas locais; para outras distribuições ou instalação manual, siga [docs/INSTALL-XFCE.md](docs/INSTALL-XFCE.md). O fluxo manual instala o plugin, mas requer iniciar o daemon separadamente.
+
+## Uso
+
+1. Instale e autentique o **Codex CLI** na sua conta, se quiser consultar cotas Codex. O QuotaBar usa a sessão já autorizada do Codex; sem ela, a cota fica indisponível. Claude Code e Gemini CLI ainda não têm adapters de coleta.
+2. Entre novamente na sessão XFCE após instalar o pacote, ou inicie o serviço com `systemctl --user start quotabar.service`. O autostart do pacote inicia o daemon nas próximas sessões XFCE.
+3. No painel XFCE, abra **Itens do painel → Adicionar** e escolha **QuotaBar**. Os indicadores de cota aparecem diretamente no painel. Passe o mouse para ver detalhes; clique com o botão direito para **Atualizar agora**, abrir **Propriedades** ou **Abrir dashboard**.
+4. Em **Propriedades**, escolha provedores e janelas visíveis, ordem, modelo (quando disponível), modo compacto/detalhado, percentual usado/restante e intervalo de atualização. As preferências são compartilhadas com o dashboard. Você também pode abrir o dashboard pelo lançador de aplicativos.
+
+Para conferir o daemon e pedir uma coleta manual pelo terminal:
+
+```sh
+systemctl --user status quotabar.service
+quotabar-cli status
+quotabar-cli refresh
+```
+
+`N/D` indica que a fonte não forneceu dados; não representa 0%. Se a CLI mostrar que o daemon está indisponível, verifique o serviço acima. O dashboard pode ser fechado sem interromper a coleta. Para remover o pacote, consulte [docs/DISTRIBUTION-ARCH.md](docs/DISTRIBUTION-ARCH.md#instalação-e-remoção).
+
 ## Desenvolvimento previsto
 Rust estável, Cargo, Node.js 26, pnpm 11, Tauri 2, compilador C, GTK3, libxfce4panel, json-glib, Meson, Ninja, pkg-config e dependências nativas da distribuição. Consulte https://v2.tauri.app/start/prerequisites/ para a lista do Tauri por distribuição; este projeto não instala dependências globais automaticamente. No ambiente do spike foram observados Rust 1.97.1, Node 26.8.2, pnpm 11.13.1, GTK 3.24.52, libxfce4panel 4.20.8, json-glib 1.10.8 e Ninja 1.13.2. Meson não está instalado no sistema; setup, compilação e testes locais foram validados com Meson 1.12.1 temporário em `/tmp`.
 
