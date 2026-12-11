@@ -182,6 +182,7 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
   GtkWidget *provider_box = gtk_box_new (compact ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL,
                                         compact ? 5 : 1);
   GtkWidget *heading = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 3);
+  GtkWidget *windows_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 1);
   gchar *icon_name = g_strdup_printf ("quotabar-%s", provider_id);
   GtkWidget *badge = gtk_image_new_from_icon_name (icon_name, GTK_ICON_SIZE_MENU);
   GtkWidget *title = gtk_label_new (quota_panel_provider_name (provider_id));
@@ -205,12 +206,13 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
   gtk_box_pack_start (GTK_BOX (heading), badge, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (heading), title, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (provider_box), heading, FALSE, FALSE, 0);
+  gtk_box_pack_start (GTK_BOX (provider_box), windows_box, FALSE, FALSE, 0);
   if (count == 0)
     {
       GtkWidget *missing = gtk_label_new ("N/D");
       gtk_widget_set_halign (missing, GTK_ALIGN_START);
       gtk_widget_set_tooltip_text (missing, tip);
-      gtk_box_pack_start (GTK_BOX (provider_box), missing, FALSE, FALSE, 0);
+      gtk_box_pack_start (GTK_BOX (windows_box), missing, FALSE, FALSE, 0);
     }
   else
     for (i = 0; i < count; i++)
@@ -221,7 +223,7 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
         if (settings_window_visible (settings, provider_id, quota_usage_window_get_id (window)) &&
             (selected_model == NULL || selected_model[0] == '\0' ||
              g_strcmp0 (selected_model, window_model) == 0))
-          append_window (provider_box, window, tip, show_remaining);
+          append_window (windows_box, window, tip, show_remaining);
       }
   gtk_widget_set_tooltip_text (provider_box, tip);
   g_free (tip);
