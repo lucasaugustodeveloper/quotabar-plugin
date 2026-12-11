@@ -31,6 +31,44 @@ struct _QuotaUsageSnapshot
   GPtrArray *providers;
 };
 
+gboolean
+quota_usage_snapshot_equal (const QuotaUsageSnapshot *a, const QuotaUsageSnapshot *b)
+{
+  guint i;
+  if (a == b)
+    return TRUE;
+  if (a == NULL || b == NULL || a->stale != b->stale || a->providers->len != b->providers->len)
+    return FALSE;
+  for (i = 0; i < a->providers->len; i++)
+    {
+      const QuotaProviderUsage *left = g_ptr_array_index (a->providers, i);
+      const QuotaProviderUsage *right = g_ptr_array_index (b->providers, i);
+      guint j;
+      if (g_strcmp0 (left->provider, right->provider) != 0 ||
+          g_strcmp0 (left->source, right->source) != 0 ||
+          g_strcmp0 (left->status, right->status) != 0 ||
+          g_strcmp0 (left->updated_at, right->updated_at) != 0 ||
+          left->windows->len != right->windows->len)
+        return FALSE;
+      for (j = 0; j < left->windows->len; j++)
+        {
+          const QuotaUsageWindow *lw = g_ptr_array_index (left->windows, j);
+          const QuotaUsageWindow *rw = g_ptr_array_index (right->windows, j);
+          if (g_strcmp0 (lw->id, rw->id) != 0 ||
+              g_strcmp0 (lw->label, rw->label) != 0 ||
+              g_strcmp0 (lw->period, rw->period) != 0 ||
+              g_strcmp0 (lw->model, rw->model) != 0 ||
+              g_strcmp0 (lw->resets_at, rw->resets_at) != 0 ||
+              lw->has_used_percent != rw->has_used_percent ||
+              lw->has_remaining_percent != rw->has_remaining_percent ||
+              (lw->has_used_percent && lw->used_percent != rw->used_percent) ||
+              (lw->has_remaining_percent && lw->remaining_percent != rw->remaining_percent))
+            return FALSE;
+        }
+    }
+  return TRUE;
+}
+
 G_DEFINE_QUARK (quota-usage-model-error-quark, quota_usage_model_error)
 
 static void

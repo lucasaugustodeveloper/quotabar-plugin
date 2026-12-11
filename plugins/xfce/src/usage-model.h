@@ -25,6 +25,8 @@ const QuotaProviderUsage *quota_usage_snapshot_get_provider (const QuotaUsageSna
 const QuotaProviderUsage *quota_usage_snapshot_get_provider_at (const QuotaUsageSnapshot *snapshot,
                                                                  guint index);
 gboolean quota_usage_snapshot_is_stale (const QuotaUsageSnapshot *snapshot);
+gboolean quota_usage_snapshot_equal (const QuotaUsageSnapshot *a,
+                                     const QuotaUsageSnapshot *b);
 
 const gchar *quota_provider_usage_get_source (const QuotaProviderUsage *provider);
 const gchar *quota_provider_usage_get_name (const QuotaProviderUsage *provider);

@@ -23,7 +23,7 @@ ProviderUsage e UsageWindow seguem ARCHITECTURE.md. Erros usam objeto error com 
 - Em falha após sucesso, conservar último snapshot com indicação desatualizada.
 - Atualização do painel a partir do cache local; temporizador de reset usa timestamp absoluto e relógio local.
 - Sessão e semana independentes; Gemini pode mostrar D e W N/D. Múltiplos modelos: seleção explícita, sem média.
-- Menu: atualizar, propriedades, abrir dashboard. Tooltip: percentuais, reset, fonte e última sincronização.
+- Menu: atualizar, propriedades, abrir dashboard. Ao passar o mouse sobre um provedor, o tooltip mostra um cartão Rosé Pine com estado, janelas reais, barras de uso, percentuais usado/restante, reset em horário local, fonte e última sincronização. Campos ausentes aparecem como N/D.
 
 ## Aceitação
 Adicionar/remover plugin, redimensionar painel, testar orientação horizontal e vertical, escala 1x/2x, tema claro/escuro, reinício do daemon/painel e falhas de cada provedor. Verificar ausência de bloqueios GTK, segredos no IPC e coleta duplicada. Validar que fechar dashboard não interrompe a coleta. Medir CPU/memória em ambiente real antes de definir metas numéricas. Documentar build, instalação, desinstalação e limitações.

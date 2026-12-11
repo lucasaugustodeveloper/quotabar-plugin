@@ -109,6 +109,31 @@ test_invalid_percent_is_rejected (void)
 }
 
 static void
+test_equal_snapshots_do_not_require_panel_rebuild (void)
+{
+  gchar *json = read_fixture ("snapshot-success.json");
+  GRegex *percent = g_regex_new ("42\\.0", 0, 0, NULL);
+  gchar *changed_json = g_regex_replace_literal (percent, json, -1, 0, "43.0", 0, NULL);
+  QuotaUsageSnapshot *first = quota_usage_snapshot_parse (json, NULL);
+  QuotaUsageSnapshot *same = quota_usage_snapshot_parse (json, NULL);
+  QuotaUsageSnapshot *changed = quota_usage_snapshot_parse (changed_json, NULL);
+
+  g_assert_nonnull (first);
+  g_assert_nonnull (same);
+  g_assert_nonnull (changed);
+  g_assert_true (quota_usage_snapshot_equal (first, same));
+  g_assert_false (quota_usage_snapshot_equal (first, changed));
+  g_assert_false (quota_usage_snapshot_equal (first, NULL));
+
+  quota_usage_snapshot_free (first);
+  quota_usage_snapshot_free (same);
+  quota_usage_snapshot_free (changed);
+  g_regex_unref (percent);
+  g_free (changed_json);
+  g_free (json);
+}
+
+static void
 test_panel_projection_never_draws_missing_usage_as_zero (void)
 {
   gchar *json = read_fixture ("snapshot-missing-fields.json");
@@ -528,6 +553,7 @@ main (int argc, char **argv)
   g_test_add_func ("/quotabar/panel/model/missing-is-not-zero", test_missing_usage_remains_unavailable);
   g_test_add_func ("/quotabar/panel/model/stale-preserves-data", test_stale_snapshot_keeps_last_success_and_timestamp);
   g_test_add_func ("/quotabar/panel/model/rejects-invalid-percent", test_invalid_percent_is_rejected);
+  g_test_add_func ("/quotabar/panel/model/equal-snapshots", test_equal_snapshots_do_not_require_panel_rebuild);
   g_test_add_func ("/quotabar/panel/presentation/missing-is-not-zero", test_panel_projection_never_draws_missing_usage_as_zero);
   g_test_add_func ("/quotabar/panel/presentation/periods-and-colors", test_panel_projection_maps_periods_and_usage_colors);
   g_test_add_func ("/quotabar/panel/presentation/remaining-mode", test_panel_projection_can_show_remaining_without_changing_usage_color);

@@ -12,7 +12,7 @@ gio_unix = dependency('gio-unix-2.0', required: true)
 
 shared_module(
   'quotabar',
-  ['src/plugin.c', 'src/usage-model.c', 'src/presentation.c', 'src/ipc-client.c'],
+  ['src/plugin.c', 'src/usage-model.c', 'src/presentation.c', 'src/tooltip.c', 'src/ipc-client.c'],
   dependencies: [gtk, xfce_panel, json_glib, gio_unix],
   install: true,
   install_dir: join_paths(get_option('libdir'), 'xfce4', 'panel', 'plugins'),

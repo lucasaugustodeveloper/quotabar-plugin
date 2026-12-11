@@ -6,6 +6,7 @@
 
 #include "ipc-client.h"
 #include "presentation.h"
+#include "tooltip.h"
 
 #include <json-glib/json-glib.h>
 
@@ -19,9 +20,16 @@ typedef struct
   GdkScreen *screen;
   QuotaIpcClient *ipc;
   QuotaUsageSnapshot *snapshot;
+  GtkWidget *hover_popup;
+  gchar *hover_provider_id;
+  guint hover_source;
+  gint hover_x;
+  gint hover_y;
+  gboolean pointer_inside;
   gchar *settings_json;
   guint poll_source;
   gboolean stale;
+  gboolean has_rendered;
 } QuotaBarPlugin;
 
 static const gchar *provider_ids[] = { "codex", "claude", "gemini" };
@@ -105,7 +113,7 @@ settings_selected_model (JsonObject *settings, const gchar *provider_id)
 
 static void
 append_window (GtkWidget *provider_box, const QuotaUsageWindow *window,
-               const gchar *tooltip, gboolean show_remaining)
+               gboolean show_remaining)
 {
   GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
   QuotaPanelWindowDisplay display;
@@ -115,7 +123,6 @@ append_window (GtkWidget *provider_box, const QuotaUsageWindow *window,
 
   quota_panel_window_display_init_for_mode (&display, window, show_remaining);
   mark = gtk_label_new (display.period_mark);
-  gtk_widget_set_tooltip_text (mark, tooltip);
   if (display.show_bar)
     {
       bar = gtk_progress_bar_new ();
@@ -123,10 +130,8 @@ append_window (GtkWidget *provider_box, const QuotaUsageWindow *window,
       gtk_widget_set_valign (bar, GTK_ALIGN_CENTER);
       gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (bar), display.fraction);
       gtk_style_context_add_class (gtk_widget_get_style_context (bar), display.usage_class);
-      gtk_widget_set_tooltip_text (bar, tooltip);
     }
   percent_label = gtk_label_new (display.percent_text);
-  gtk_widget_set_tooltip_text (percent_label, tooltip);
   gtk_box_pack_start (GTK_BOX (row), mark, FALSE, FALSE, 0);
   if (bar != NULL)
     gtk_box_pack_start (GTK_BOX (row), bar, TRUE, TRUE, 0);
@@ -150,33 +155,144 @@ snapshot_has_stale_provider (const QuotaUsageSnapshot *snapshot)
   return FALSE;
 }
 
-static gchar *
-snapshot_tooltip (const QuotaBarPlugin *state)
+static const gchar *
+hover_provider_at (QuotaBarPlugin *state, gint x, gint y)
 {
-  GString *tooltip = g_string_new ("QuotaBar");
-  JsonParser *parser = NULL;
-  JsonObject *settings = settings_object (state, &parser);
-  guint i;
+  GList *children = gtk_container_get_children (GTK_CONTAINER (state->root));
+  GList *item;
+  const gchar *first = NULL;
+  const gchar *found = NULL;
+  for (item = children; item != NULL; item = item->next)
+    {
+      GtkWidget *child = GTK_WIDGET (item->data);
+      const gchar *id = g_object_get_data (G_OBJECT (child), "quotabar-provider-id");
+      gint child_x, child_y;
+      if (id == NULL)
+        continue;
+      if (first == NULL)
+        first = id;
+      if (gtk_widget_translate_coordinates (state->event_box, child, x, y,
+                                            &child_x, &child_y) &&
+          child_x >= 0 && child_y >= 0 &&
+          child_x < gtk_widget_get_allocated_width (child) &&
+          child_y < gtk_widget_get_allocated_height (child))
+        {
+          found = id;
+          break;
+        }
+    }
+  g_list_free (children);
+  return found == NULL ? first : found;
+}
 
-  if (state->snapshot == NULL)
-    g_string_append_printf (tooltip, " · %s", state->stale ? "stale" : "offline");
+static void
+hover_popup_set_provider (QuotaBarPlugin *state, const gchar *provider_id)
+{
+  GtkWidget *child;
+  if (g_strcmp0 (state->hover_provider_id, provider_id) == 0 &&
+      gtk_bin_get_child (GTK_BIN (state->hover_popup)) != NULL)
+    return;
+  child = gtk_bin_get_child (GTK_BIN (state->hover_popup));
+  if (child != NULL)
+    gtk_widget_destroy (child);
+  if (provider_id != NULL)
+    child = quota_tooltip_create (provider_id,
+             quota_usage_snapshot_get_provider (state->snapshot, provider_id), state->stale);
   else
-    for (i = 0; i < G_N_ELEMENTS (provider_ids); i++)
-      {
-        const QuotaProviderUsage *provider = quota_usage_snapshot_get_provider (state->snapshot, provider_ids[i]);
-        gchar *provider_tip = quota_panel_provider_tooltip (provider, state->stale);
-        if (settings_provider_visible (settings, provider_ids[i]))
-          g_string_append_printf (tooltip, "\n\n%s\n%s",
-                                  quota_panel_provider_name (provider_ids[i]), provider_tip);
-        g_free (provider_tip);
-      }
-  g_clear_object (&parser);
-  return g_string_free (tooltip, FALSE);
+    child = gtk_label_new (state->snapshot == NULL ? "QuotaBar · offline" :
+                          "QuotaBar · nenhum provedor visível");
+  gtk_container_add (GTK_CONTAINER (state->hover_popup), child);
+  gtk_widget_show_all (child);
+  g_free (state->hover_provider_id);
+  state->hover_provider_id = g_strdup (provider_id);
+}
+
+static gboolean
+show_hover_popup (gpointer user_data)
+{
+  QuotaBarPlugin *state = user_data;
+  GdkWindow *panel_window = gtk_widget_get_window (state->event_box);
+  GdkDisplay *display;
+  GdkMonitor *monitor;
+  GdkRectangle workarea;
+  GtkRequisition natural;
+  gint panel_x, panel_y, popup_x, popup_y;
+  const gchar *provider_id;
+  state->hover_source = 0;
+  if (!state->pointer_inside || panel_window == NULL)
+    return G_SOURCE_REMOVE;
+  provider_id = hover_provider_at (state, state->hover_x, state->hover_y);
+  hover_popup_set_provider (state, provider_id);
+  gtk_widget_get_preferred_size (state->hover_popup, NULL, &natural);
+  gdk_window_get_origin (panel_window, &panel_x, &panel_y);
+  display = gdk_window_get_display (panel_window);
+  monitor = gdk_display_get_monitor_at_window (display, panel_window);
+  gdk_monitor_get_workarea (monitor, &workarea);
+  popup_x = CLAMP (panel_x + state->hover_x - natural.width / 2,
+                   workarea.x, MAX (workarea.x, workarea.x + workarea.width - natural.width));
+  popup_y = panel_y - natural.height - 8;
+  if (popup_y < workarea.y)
+    popup_y = panel_y + gtk_widget_get_allocated_height (state->event_box) + 8;
+  popup_y = CLAMP (popup_y, workarea.y,
+                   MAX (workarea.y, workarea.y + workarea.height - natural.height));
+  gtk_window_move (GTK_WINDOW (state->hover_popup), popup_x, popup_y);
+  gtk_widget_show_all (state->hover_popup);
+  gdk_window_set_pass_through (gtk_widget_get_window (state->hover_popup), TRUE);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_hover_popup (QuotaBarPlugin *state, gint x, gint y)
+{
+  state->pointer_inside = TRUE;
+  state->hover_x = x;
+  state->hover_y = y;
+  if (gtk_widget_get_visible (state->hover_popup))
+    {
+      const gchar *provider_id = hover_provider_at (state, x, y);
+      if (g_strcmp0 (provider_id, state->hover_provider_id) != 0)
+        show_hover_popup (state);
+    }
+  else if (state->hover_source == 0)
+    state->hover_source = g_timeout_add (500, show_hover_popup, state);
+}
+
+static gboolean
+on_hover_enter (GtkWidget *widget, GdkEventCrossing *event, gpointer user_data)
+{
+  (void) widget;
+  schedule_hover_popup (user_data, (gint) event->x, (gint) event->y);
+  return FALSE;
+}
+
+static gboolean
+on_hover_motion (GtkWidget *widget, GdkEventMotion *event, gpointer user_data)
+{
+  (void) widget;
+  schedule_hover_popup (user_data, (gint) event->x, (gint) event->y);
+  return FALSE;
+}
+
+static gboolean
+on_hover_leave (GtkWidget *widget, GdkEventCrossing *event, gpointer user_data)
+{
+  QuotaBarPlugin *state = user_data;
+  (void) widget;
+  if (event->detail == GDK_NOTIFY_INFERIOR)
+    return FALSE;
+  state->pointer_inside = FALSE;
+  if (state->hover_source != 0)
+    {
+      g_source_remove (state->hover_source);
+      state->hover_source = 0;
+    }
+  gtk_widget_hide (state->hover_popup);
+  return FALSE;
 }
 
 static GtkWidget *
 render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
-                 gboolean stale, gboolean compact, gboolean show_remaining,
+                 gboolean compact, gboolean show_remaining,
                  JsonObject *settings, gint panel_size)
 {
   GtkWidget *provider_box = gtk_box_new (compact ? GTK_ORIENTATION_HORIZONTAL : GTK_ORIENTATION_VERTICAL,
@@ -186,7 +302,6 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
   gchar *icon_name = g_strdup_printf ("quotabar-%s", provider_id);
   GtkWidget *badge = gtk_image_new_from_icon_name (icon_name, GTK_ICON_SIZE_MENU);
   GtkWidget *title = gtk_label_new (quota_panel_provider_name (provider_id));
-  gchar *tip = quota_panel_provider_tooltip (provider, stale);
   guint count = provider == NULL ? 0 : quota_provider_usage_get_window_count (provider);
   guint i;
 
@@ -200,9 +315,6 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
   gtk_widget_set_valign (provider_box, GTK_ALIGN_CENTER);
   g_free (icon_name);
 
-  gtk_widget_set_tooltip_text (heading, tip);
-  gtk_widget_set_tooltip_text (badge, tip);
-  gtk_widget_set_tooltip_text (title, tip);
   gtk_box_pack_start (GTK_BOX (heading), badge, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (heading), title, FALSE, FALSE, 0);
   gtk_box_pack_start (GTK_BOX (provider_box), heading, FALSE, FALSE, 0);
@@ -211,7 +323,6 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
     {
       GtkWidget *missing = gtk_label_new ("N/D");
       gtk_widget_set_halign (missing, GTK_ALIGN_START);
-      gtk_widget_set_tooltip_text (missing, tip);
       gtk_box_pack_start (GTK_BOX (windows_box), missing, FALSE, FALSE, 0);
     }
   else
@@ -223,10 +334,10 @@ render_provider (const gchar *provider_id, const QuotaProviderUsage *provider,
         if (settings_window_visible (settings, provider_id, quota_usage_window_get_id (window)) &&
             (selected_model == NULL || selected_model[0] == '\0' ||
              g_strcmp0 (selected_model, window_model) == 0))
-          append_window (windows_box, window, tip, show_remaining);
+          append_window (windows_box, window, show_remaining);
       }
-  gtk_widget_set_tooltip_text (provider_box, tip);
-  g_free (tip);
+  g_object_set_data_full (G_OBJECT (provider_box), "quotabar-provider-id",
+                          g_strdup (provider_id), g_free);
   return provider_box;
 }
 
@@ -247,14 +358,11 @@ render_snapshot (QuotaBarPlugin *state)
                                 ? json_object_get_array_member (settings, "providerOrder") : NULL;
   guint i;
 
+  state->has_rendered = TRUE;
+
   for (item = children; item != NULL; item = item->next)
     gtk_widget_destroy (GTK_WIDGET (item->data));
   g_list_free (children);
-  {
-    gchar *tooltip = snapshot_tooltip (state);
-    gtk_widget_set_tooltip_text (state->event_box, tooltip);
-    g_free (tooltip);
-  }
   state->status = gtk_label_new ("");
   gtk_orientable_set_orientation (GTK_ORIENTABLE (state->root), orientation);
   gtk_box_set_spacing (GTK_BOX (state->root), orientation == GTK_ORIENTATION_HORIZONTAL ? 8 : 2);
@@ -263,6 +371,8 @@ render_snapshot (QuotaBarPlugin *state)
     {
       gtk_label_set_text (GTK_LABEL (state->status), state->stale ? "stale" : "offline");
       gtk_widget_show_all (state->root);
+      if (gtk_widget_get_visible (state->hover_popup) && state->pointer_inside)
+        show_hover_popup (state);
       g_clear_object (&settings_parser);
       return;
     }
@@ -278,12 +388,14 @@ render_snapshot (QuotaBarPlugin *state)
       if (!settings_provider_visible (settings, provider_id))
         continue;
       provider = quota_usage_snapshot_get_provider (state->snapshot, provider_id);
-      provider_box = render_provider (provider_id, provider, state->stale, compact,
+      provider_box = render_provider (provider_id, provider, compact,
                                       show_remaining, settings,
                                       xfce_panel_plugin_get_size (state->plugin));
       gtk_box_pack_start (GTK_BOX (state->root), provider_box, FALSE, FALSE, 0);
     }
   gtk_widget_show_all (state->root);
+  if (gtk_widget_get_visible (state->hover_popup) && state->pointer_inside)
+    show_hover_popup (state);
   g_clear_object (&settings_parser);
 }
 
@@ -292,18 +404,36 @@ snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
                   const GError *error, gpointer user_data)
 {
   QuotaBarPlugin *state = user_data;
+  gboolean changed = FALSE;
   (void) client;
   if (g_error_matches (error, G_IO_ERROR, G_IO_ERROR_PENDING))
     return;
   if (error != NULL || snapshot == NULL)
-    state->stale = state->snapshot != NULL;
+    {
+      gboolean stale = state->snapshot != NULL;
+      changed = state->stale != stale;
+      state->stale = stale;
+      quota_usage_snapshot_free (snapshot);
+    }
   else
     {
-      quota_usage_snapshot_free (state->snapshot);
-      state->snapshot = snapshot;
-      state->stale = quota_usage_snapshot_is_stale (snapshot);
+      gboolean snapshot_stale = quota_usage_snapshot_is_stale (snapshot);
+      changed = !quota_usage_snapshot_equal (state->snapshot, snapshot) ||
+                state->stale != snapshot_stale;
+      if (changed)
+        {
+          quota_usage_snapshot_free (state->snapshot);
+          state->snapshot = snapshot;
+        }
+      else
+        quota_usage_snapshot_free (snapshot);
+      state->stale = snapshot_stale;
     }
-  render_snapshot (state);
+  if (changed || !state->has_rendered)
+    {
+      g_clear_pointer (&state->hover_provider_id, g_free);
+      render_snapshot (state);
+    }
   quota_ipc_client_request_settings (state->ipc, settings_background_received, state);
 }
 
@@ -447,9 +577,12 @@ settings_saved (QuotaIpcClient *client, const gchar *settings_json,
       gtk_widget_show (message);
       return;
     }
-  g_free (state->settings_json);
-  state->settings_json = g_strdup (settings_json);
-  render_snapshot (state);
+  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+    {
+      g_free (state->settings_json);
+      state->settings_json = g_strdup (settings_json);
+      render_snapshot (state);
+    }
 }
 
 static void
@@ -713,9 +846,12 @@ settings_received (QuotaIpcClient *client, const gchar *settings_json,
       gtk_widget_show (message);
       return;
     }
-  g_free (state->settings_json);
-  state->settings_json = g_strdup (settings_json);
-  render_snapshot (state);
+  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+    {
+      g_free (state->settings_json);
+      state->settings_json = g_strdup (settings_json);
+      render_snapshot (state);
+    }
   show_preferences_dialog (state);
 }
 
@@ -727,9 +863,12 @@ settings_background_received (QuotaIpcClient *client, const gchar *settings_json
   (void) client;
   if (error != NULL || settings_json == NULL)
     return;
-  g_free (state->settings_json);
-  state->settings_json = g_strdup (settings_json);
-  render_snapshot (state);
+  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+    {
+      g_free (state->settings_json);
+      state->settings_json = g_strdup (settings_json);
+      render_snapshot (state);
+    }
 }
 
 static void
@@ -789,8 +928,12 @@ on_free_data (XfcePanelPlugin *plugin, gpointer user_data)
   g_signal_handlers_disconnect_by_data (plugin, state);
   if (state->poll_source != 0)
     g_source_remove (state->poll_source);
+  if (state->hover_source != 0)
+    g_source_remove (state->hover_source);
   quota_ipc_client_cancel (state->ipc);
   g_clear_object (&state->ipc);
+  gtk_widget_destroy (state->hover_popup);
+  g_free (state->hover_provider_id);
   if (state->css_provider != NULL && state->screen != NULL)
     gtk_style_context_remove_provider_for_screen (state->screen, GTK_STYLE_PROVIDER (state->css_provider));
   g_clear_object (&state->css_provider);
@@ -823,6 +966,19 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
   event_box = gtk_event_box_new ();
   state->event_box = event_box;
   gtk_event_box_set_visible_window (GTK_EVENT_BOX (event_box), FALSE);
+  gtk_event_box_set_above_child (GTK_EVENT_BOX (event_box), TRUE);
+  gtk_widget_add_events (event_box, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK |
+                                    GDK_POINTER_MOTION_MASK);
+  g_signal_connect (event_box, "enter-notify-event", G_CALLBACK (on_hover_enter), state);
+  g_signal_connect (event_box, "motion-notify-event", G_CALLBACK (on_hover_motion), state);
+  g_signal_connect (event_box, "leave-notify-event", G_CALLBACK (on_hover_leave), state);
+  state->hover_popup = gtk_window_new (GTK_WINDOW_POPUP);
+  gtk_window_set_type_hint (GTK_WINDOW (state->hover_popup), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+  gtk_window_set_decorated (GTK_WINDOW (state->hover_popup), FALSE);
+  gtk_window_set_accept_focus (GTK_WINDOW (state->hover_popup), FALSE);
+  gtk_window_set_skip_taskbar_hint (GTK_WINDOW (state->hover_popup), TRUE);
+  gtk_style_context_add_class (gtk_widget_get_style_context (state->hover_popup),
+                               "quotabar-tip-popup");
   state->root = gtk_box_new (xfce_panel_plugin_get_orientation (plugin), 4);
   gtk_style_context_add_class (gtk_widget_get_style_context (state->root), "quotabar-panel");
   state->status = gtk_label_new ("…");
@@ -835,7 +991,22 @@ quotabar_plugin_init (XfcePanelPlugin *plugin)
       ".quotabar-panel label { font-size: 10px; }"
       "progressbar.usage-low progress { background-color: #9ccfd8; }"
       "progressbar.usage-medium progress { background-color: #f6c177; }"
-      "progressbar.usage-high progress { background-color: #eb6f92; }",
+      "progressbar.usage-high progress { background-color: #eb6f92; }"
+      ".quotabar-tip-popup { background: #191724; border: 1px solid #403d52; border-radius: 13px; }"
+      ".quotabar-tip { background: #191724; color: #e0def4; padding: 14px; min-width: 540px; }"
+      ".quotabar-tip-title { color: #e0def4; font-size: 20px; font-weight: bold; }"
+      ".quotabar-tip-period { color: #e0def4; font-size: 15px; font-weight: bold; }"
+      ".quotabar-tip-connected { color: #9ce8c9; background: #21483f; border: 1px solid #52957b; border-radius: 14px; padding: 3px 9px; font-weight: bold; }"
+      ".quotabar-tip-warning { color: #f6c177; background: #483a2e; border-radius: 14px; padding: 3px 9px; font-weight: bold; }"
+      ".quotabar-tip-muted { color: #bdb8d3; }"
+      ".quotabar-tip-reset { color: #c4a7e7; }"
+      ".quotabar-tip-used { color: #9ccfd8; font-weight: bold; }"
+      ".quotabar-tip-card { background: #26233a; border: 1px solid #49455e; border-radius: 9px; padding: 13px; }"
+      ".quotabar-tip-icon { background: #302d42; border-radius: 9px; padding: 7px; }"
+      ".quotabar-tip-period-icon { color: #c4a7e7; }"
+      ".quotabar-tip-card separator { background: #49455e; min-width: 1px; }"
+      ".quotabar-tip progressbar trough { background: #403d52; min-height: 7px; border-radius: 7px; }"
+      ".quotabar-tip progressbar progress { border-radius: 7px; }",
       -1, &css_error);
     if (css_error == NULL)
       gtk_style_context_add_provider_for_screen (state->screen,
