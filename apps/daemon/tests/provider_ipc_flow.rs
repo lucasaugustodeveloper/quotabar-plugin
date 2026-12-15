@@ -21,11 +21,13 @@ use quotabar_daemon::{DaemonServer, DaemonState, ipc_request};
 use quotabar_providers::{CollectionFailure, ProviderAdapter, ProviderScheduler, SchedulerConfig};
 use serde_json::{Value, json};
 
+type CollectionGate = Arc<(Mutex<bool>, Condvar)>;
+
 struct ScriptedAdapter {
     provider: Provider,
     responses: Mutex<VecDeque<Result<ProviderUsage, CollectionFailure>>>,
     calls: Arc<AtomicUsize>,
-    gate: Option<Arc<(Mutex<bool>, Condvar)>>,
+    gate: Option<CollectionGate>,
 }
 
 impl ScriptedAdapter {
@@ -48,7 +50,7 @@ impl ScriptedAdapter {
     fn blocking_first(
         provider: Provider,
         responses: impl IntoIterator<Item = Result<ProviderUsage, CollectionFailure>>,
-    ) -> (Self, Arc<AtomicUsize>, Arc<(Mutex<bool>, Condvar)>) {
+    ) -> (Self, Arc<AtomicUsize>, CollectionGate) {
         let calls = Arc::new(AtomicUsize::new(0));
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
         (
@@ -79,13 +81,13 @@ impl ProviderAdapter for ScriptedAdapter {
 
     fn collect_with_metadata(&self) -> Result<ProviderUsage, CollectionFailure> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        if call == 0 {
-            if let Some(gate) = &self.gate {
-                let (released, changed) = &**gate;
-                let mut released = released.lock().unwrap();
-                while !*released {
-                    released = changed.wait(released).unwrap();
-                }
+        if call == 0
+            && let Some(gate) = &self.gate
+        {
+            let (released, changed) = &**gate;
+            let mut released = released.lock().unwrap();
+            while !*released {
+                released = changed.wait(released).unwrap();
             }
         }
         self.responses
@@ -269,13 +271,16 @@ fn provider_fixtures_flow_through_scheduler_cache_daemon_and_ipc_without_duplica
     let refresh = ipc_request(&socket_path, &request("refresh-after-cache", "refresh")).unwrap();
     assert_eq!(refresh.result.unwrap()["accepted"], true);
     wait_until(|| codex_calls.load(Ordering::SeqCst) == 2);
-    let stale = snapshot(&socket_path, "snapshot-after-failure");
-    assert_eq!(provider(&stale, "codex")["status"], "error");
-    assert_eq!(provider(&stale, "codex")["windows"][0]["usedPercent"], 42.0);
-    assert_eq!(stale["stale"], true);
-    assert_eq!(provider(&stale, "claude")["status"], "error");
+    let failed_snapshot = snapshot(&socket_path, "snapshot-after-failure");
+    assert_eq!(provider(&failed_snapshot, "codex")["status"], "error");
     assert_eq!(
-        provider(&stale, "gemini")["windows"][0]["usedPercent"],
+        provider(&failed_snapshot, "codex")["windows"][0]["usedPercent"],
+        42.0
+    );
+    assert_eq!(failed_snapshot["stale"], true);
+    assert_eq!(provider(&failed_snapshot, "claude")["status"], "error");
+    assert_eq!(
+        provider(&failed_snapshot, "gemini")["windows"][0]["usedPercent"],
         Value::Null
     );
     assert_eq!(codex_calls.load(Ordering::SeqCst), 2);

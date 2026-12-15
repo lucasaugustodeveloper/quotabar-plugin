@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify release tag
+        run: |
+          version="$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
+          test "$GITHUB_REF" = "refs/tags/v${version}"
+          ./scripts/check-version-consistency.sh
       - name: Build native Arch package in Arch Linux
         run: |
           mkdir -p "$GITHUB_WORKSPACE/dist"
@@ -27,8 +32,23 @@ jobs:
               chown -R builder:builder /workspace/packaging/arch /workspace/dist
               su builder -s /bin/bash -c "makepkg --cleanbuild --noconfirm && cp *.pkg.tar.zst /workspace/dist/"
             '
+      - name: Collect corresponding sources and checksums
+        run: |
+          version="$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
+          git archive --format=tar.gz --prefix=quotabar-plugin/ HEAD > "dist/quotabar-${version}-source.tar.gz"
+          cp packaging/arch/PKGBUILD packaging/arch/.SRCINFO LICENSE LICENSE-ADDITIONAL-TERMS.md dist/
+          cd dist
+          sha256sum *.pkg.tar.zst *-source.tar.gz > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: quotabar-arch-x86_64
-          path: dist/*.pkg.tar.zst
+          path: |
+            dist/*.pkg.tar.zst
+            dist/*-source.tar.gz
+            dist/SHA256SUMS
+            dist/PKGBUILD
+            dist/.SRCINFO
+            dist/LICENSE
+            dist/LICENSE-ADDITIONAL-TERMS.md
+          include-hidden-files: true
           if-no-files-found: error
