@@ -77,8 +77,8 @@ fn settings_defaults_cover_order_visibility_display_and_refresh() {
         vec![Provider::Codex, Provider::Claude, Provider::Gemini]
     );
     assert_eq!(settings.visible_providers, settings.provider_order);
-    assert!(settings.visible_windows.is_empty());
-    assert!(settings.selected_models.is_empty());
+    assert_eq!(settings.visible_windows, Vec::new());
+    assert_eq!(settings.selected_models, Vec::new());
     assert!(!settings.compact);
     assert!(!settings.show_remaining);
     assert_eq!(settings.refresh_interval_seconds, 300);
