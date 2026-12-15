@@ -9,3 +9,6 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
 Restart=on-failure
 RestartSec=2s
 
+[Install]
+WantedBy=default.target
+

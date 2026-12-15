@@ -17,10 +17,17 @@ A licença aplicada é source-available e não comercial, com termos adicionais 
 - `/usr/share/xdg/autostart/quotabar-daemon.desktop`, que inicia o serviço na sessão gráfica;
 - ícone, documentos de licença e arquivo-fonte correspondente em `/usr/share/doc/quotabar/source/`.
 
-O daemon usa `$XDG_RUNTIME_DIR` da sessão e não roda como root. O serviço inclui `~/.local/bin` no `PATH` para encontrar o Codex CLI instalado pelo usuário. O autostart pede ao `systemd --user` para iniciar o serviço. Para iniciar ou parar manualmente:
+O daemon usa `$XDG_RUNTIME_DIR` da sessão e não roda como root. O serviço inclui `~/.local/bin` no `PATH` para encontrar o Codex CLI instalado pelo usuário. O autostart pede ao `systemd --user` para iniciar o serviço na próxima sessão XFCE. Para habilitar o serviço de forma persistente e iniciá-lo já na sessão atual, execute como usuário comum (sem `sudo`):
 
 ```sh
-systemctl --user start quotabar.service
+systemctl --user enable --now quotabar.service
+```
+
+Na versão do pacote anterior a esta mudança, a unidade aparece como `static` e `enable` falha. Sem reinstalar, habilite essa unidade já instalada com `systemctl --user add-wants default.target quotabar.service`; use `systemctl --user start quotabar.service` se ela ainda não estiver ativa. O link criado permanece válido após a atualização do pacote.
+
+Para conferir ou parar o serviço:
+
+```sh
 systemctl --user stop quotabar.service
 systemctl --user status quotabar.service
 ```
@@ -50,10 +57,10 @@ Para um build limpo no ambiente Arch, use uma VM ou container Arch x86_64 atuali
 sudo pacman -U packaging/arch/quotabar-*.pkg.tar.zst
 ```
 
-Após entrar na sessão XFCE, adicione o item QuotaBar ao painel. O autostart inicia o daemon na sessão do usuário. Para remover:
+Após entrar na sessão XFCE, adicione o item QuotaBar ao painel. O autostart inicia o daemon na sessão do usuário mesmo sem `enable --now`. Para remover:
 
 ```sh
-systemctl --user stop quotabar.service
+systemctl --user disable --now quotabar.service
 sudo pacman -R quotabar
 ```
 

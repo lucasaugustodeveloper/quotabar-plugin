@@ -19,7 +19,7 @@ O `makepkg` pode pedir para instalar dependências de build. O módulo XFCE usa 
 ## Uso
 
 1. Instale e autentique o **Codex CLI** na sua conta, se quiser consultar cotas Codex. O QuotaBar usa a sessão já autorizada do Codex; sem ela, a cota fica indisponível. Claude Code e Gemini CLI ainda não têm adapters de coleta.
-2. Entre novamente na sessão XFCE após instalar o pacote, ou inicie o serviço com `systemctl --user start quotabar.service`. O autostart do pacote inicia o daemon nas próximas sessões XFCE.
+2. Para iniciar o daemon imediatamente e mantê-lo habilitado nas próximas sessões, execute `systemctl --user enable --now quotabar.service` após instalar o pacote. Sem esse comando, o autostart do pacote inicia o daemon ao entrar novamente na sessão XFCE.
 3. No painel XFCE, abra **Itens do painel → Adicionar** e escolha **QuotaBar**. Os indicadores de cota aparecem diretamente no painel. Passe o mouse para ver detalhes; clique com o botão direito para **Atualizar agora**, abrir **Propriedades** ou **Abrir dashboard**.
 4. Em **Propriedades**, escolha provedores e janelas visíveis, ordem, modelo (quando disponível), modo compacto/detalhado, percentual usado/restante e intervalo de atualização. As preferências são compartilhadas com o dashboard. Você também pode abrir o dashboard pelo lançador de aplicativos.
 
