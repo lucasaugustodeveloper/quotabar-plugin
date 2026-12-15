@@ -111,8 +111,8 @@ fn claude_and_gemini_are_independently_reported_unavailable_without_interactive_
         .unwrap();
     assert_eq!(claude.status, ProviderStatus::Unavailable);
     assert_eq!(gemini.status, ProviderStatus::Unavailable);
-    assert!(claude.windows.is_empty());
-    assert!(gemini.windows.is_empty());
+    assert_eq!(claude.windows, Vec::new());
+    assert_eq!(gemini.windows, Vec::new());
     assert_ne!(claude.error, gemini.error);
 }
 
