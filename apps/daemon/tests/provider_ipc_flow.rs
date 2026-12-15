@@ -184,11 +184,16 @@ fn wait_until(mut condition: impl FnMut() -> bool) {
 
 #[test]
 fn provider_fixtures_flow_through_scheduler_cache_daemon_and_ipc_without_duplicate_collection() {
-    let reset = session_window(Some(42.0), Some("2099-01-01T00:00:00Z"));
+    let initial = session_window(Some(30.0), Some("2099-01-01T00:00:00Z"));
+    let updated = session_window(Some(45.0), Some("2099-01-01T00:00:00Z"));
     let missing_usage = session_window(None, None);
     let (codex, codex_calls, codex_gate) = ScriptedAdapter::blocking_first(
         Provider::Codex,
-        [Ok(usage(Provider::Codex, vec![reset])), Err(failure())],
+        [
+            Ok(usage(Provider::Codex, vec![initial])),
+            Ok(usage(Provider::Codex, vec![updated])),
+            Err(failure()),
+        ],
     );
     let (claude, claude_calls) =
         ScriptedAdapter::new(Provider::Claude, [Err(failure()), Err(failure())]);
@@ -249,7 +254,7 @@ fn provider_fixtures_flow_through_scheduler_cache_daemon_and_ipc_without_duplica
     });
 
     let first = snapshot(&socket_path, "snapshot-initial");
-    assert_eq!(provider(&first, "codex")["windows"][0]["usedPercent"], 42.0);
+    assert_eq!(provider(&first, "codex")["windows"][0]["usedPercent"], 30.0);
     assert_eq!(
         provider(&first, "codex")["windows"][0]["resetsAt"],
         "2099-01-01T00:00:00Z"
@@ -264,18 +269,43 @@ fn provider_fixtures_flow_through_scheduler_cache_daemon_and_ipc_without_duplica
         Value::Null
     );
 
+    assert_update_then_failure(&socket_path, &codex_calls, &claude_calls, &gemini_calls);
+
+    drop(server);
+    fs::remove_dir_all(runtime).unwrap();
+}
+
+fn assert_update_then_failure(
+    socket_path: &std::path::Path,
+    codex_calls: &AtomicUsize,
+    claude_calls: &AtomicUsize,
+    gemini_calls: &AtomicUsize,
+) {
     // The daemon's cache and collection run independently of any UI client.
     // Wait for the daemon's per-second refresh request throttle before asking
     // for the next collection.
     thread::sleep(Duration::from_secs(1));
-    let refresh = ipc_request(&socket_path, &request("refresh-after-cache", "refresh")).unwrap();
+    let refresh = ipc_request(socket_path, &request("refresh-after-cache", "refresh")).unwrap();
     assert_eq!(refresh.result.unwrap()["accepted"], true);
-    wait_until(|| codex_calls.load(Ordering::SeqCst) == 2);
-    let failed_snapshot = snapshot(&socket_path, "snapshot-after-failure");
+    wait_until(|| {
+        let data = snapshot(socket_path, "snapshot-after-update");
+        provider(&data, "codex")["windows"][0]["usedPercent"] == 45.0
+    });
+    let updated_snapshot = snapshot(socket_path, "snapshot-updated");
+    assert_eq!(provider(&updated_snapshot, "codex")["status"], "available");
+
+    thread::sleep(Duration::from_secs(1));
+    let refresh = ipc_request(socket_path, &request("refresh-after-update", "refresh")).unwrap();
+    assert_eq!(refresh.result.unwrap()["accepted"], true);
+    wait_until(|| {
+        let data = snapshot(socket_path, "snapshot-after-failure");
+        provider(&data, "codex")["status"] == "error"
+    });
+    let failed_snapshot = snapshot(socket_path, "snapshot-after-failure");
     assert_eq!(provider(&failed_snapshot, "codex")["status"], "error");
     assert_eq!(
         provider(&failed_snapshot, "codex")["windows"][0]["usedPercent"],
-        42.0
+        45.0
     );
     assert_eq!(failed_snapshot["stale"], true);
     assert_eq!(provider(&failed_snapshot, "claude")["status"], "error");
@@ -283,10 +313,7 @@ fn provider_fixtures_flow_through_scheduler_cache_daemon_and_ipc_without_duplica
         provider(&failed_snapshot, "gemini")["windows"][0]["usedPercent"],
         Value::Null
     );
-    assert_eq!(codex_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(codex_calls.load(Ordering::SeqCst), 3);
     assert_eq!(claude_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(gemini_calls.load(Ordering::SeqCst), 2);
-
-    drop(server);
-    fs::remove_dir_all(runtime).unwrap();
+    assert_eq!(gemini_calls.load(Ordering::SeqCst), 3);
 }
