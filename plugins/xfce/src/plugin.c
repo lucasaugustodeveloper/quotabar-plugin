@@ -359,6 +359,7 @@ render_snapshot (QuotaBarPlugin *state)
   guint i;
 
   state->has_rendered = TRUE;
+  g_clear_pointer (&state->hover_provider_id, g_free);
 
   for (item = children; item != NULL; item = item->next)
     gtk_widget_destroy (GTK_WIDGET (item->data));
@@ -430,10 +431,7 @@ snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
       state->stale = snapshot_stale;
     }
   if (changed || !state->has_rendered)
-    {
-      g_clear_pointer (&state->hover_provider_id, g_free);
-      render_snapshot (state);
-    }
+    render_snapshot (state);
   quota_ipc_client_request_settings (state->ipc, settings_background_received, state);
 }
 

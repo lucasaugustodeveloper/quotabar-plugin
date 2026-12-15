@@ -33,4 +33,11 @@ panel_model_test = executable(
 )
 test('panel-model', panel_model_test)
 
+hover_refresh_test = executable(
+  'quotabar-hover-refresh-test',
+  ['src/usage-model.c', 'src/presentation.c', 'src/tooltip.c', 'src/ipc-client.c', join_paths(meson.project_source_root(), '..', '..', 'tests', 't07_hover_refresh.c')],
+  dependencies: [gtk, xfce_panel, json_glib, gio_unix],
+)
+test('hover-refresh', hover_refresh_test)
+
 subdir('data')
