@@ -4,12 +4,13 @@ on:
   push:
     tags:
       - 'v*'
-    branches:
-      - '**'
+    branches: [main]
     paths:
       - '.github/workflows/release-arch.yml'
-      - 'scripts/smoke-arch-cli.sh'
       - 'packaging/arch/**'
+      - 'scripts/build-arch-package.sh'
+      - 'scripts/check-version-consistency.sh'
+      - 'scripts/smoke-arch-cli.sh'
   workflow_dispatch:
 
 permissions:
