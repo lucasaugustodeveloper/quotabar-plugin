@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Verify version and archive build sources
         run: |
           version="$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD)"
@@ -63,7 +63,7 @@ jobs:
           cp packaging/arch/PKGBUILD packaging/arch/.SRCINFO LICENSE LICENSE-ADDITIONAL-TERMS.md dist/
           cd dist
           sha256sum *.pkg.tar.zst *-source.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: quotabar-arch-x86_64
           path: |
