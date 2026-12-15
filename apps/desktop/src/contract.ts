@@ -2,11 +2,7 @@ export type Provider = 'codex' | 'claude' | 'gemini';
 export type Source = 'cli' | 'web';
 export type DashboardTab = 'cli' | 'web' | 'all';
 export type DashboardState =
-  | 'loading'
-  | 'disconnected'
-  | 'partial'
-  | 'ready'
-  | 'error';
+  'loading' | 'disconnected' | 'partial' | 'ready' | 'error';
 
 export interface UsageWindow {
   id: string;
