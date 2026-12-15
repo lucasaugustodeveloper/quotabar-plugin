@@ -113,24 +113,56 @@ test_equal_snapshots_do_not_require_panel_rebuild (void)
 {
   gchar *json = read_fixture ("snapshot-success.json");
   GRegex *percent = g_regex_new ("42\\.0", 0, 0, NULL);
+  GRegex *status = g_regex_new ("\"status\":\"available\"", 0, 0, NULL);
+  GRegex *result = g_regex_new ("\"result\":\\{", 0, 0, NULL);
   gchar *changed_json = g_regex_replace_literal (percent, json, -1, 0, "43.0", 0, NULL);
+  gchar *changed_status_json = g_regex_replace_literal (status, json, -1, 0, "\"status\":\"error\"", 0, NULL);
+  gchar *stale_json = g_regex_replace_literal (result, json, -1, 0, "\"result\":{\"stale\":true,", 0, NULL);
   QuotaUsageSnapshot *first = quota_usage_snapshot_parse (json, NULL);
   QuotaUsageSnapshot *same = quota_usage_snapshot_parse (json, NULL);
   QuotaUsageSnapshot *changed = quota_usage_snapshot_parse (changed_json, NULL);
+  QuotaUsageSnapshot *changed_status = quota_usage_snapshot_parse (changed_status_json, NULL);
+  QuotaUsageSnapshot *stale = quota_usage_snapshot_parse (stale_json, NULL);
 
   g_assert_nonnull (first);
   g_assert_nonnull (same);
   g_assert_nonnull (changed);
+  g_assert_nonnull (changed_status);
+  g_assert_nonnull (stale);
   g_assert_true (quota_usage_snapshot_equal (first, same));
   g_assert_false (quota_usage_snapshot_equal (first, changed));
+  g_assert_false (quota_usage_snapshot_equal (first, changed_status));
+  g_assert_false (quota_usage_snapshot_equal (first, stale));
   g_assert_false (quota_usage_snapshot_equal (first, NULL));
 
   quota_usage_snapshot_free (first);
   quota_usage_snapshot_free (same);
   quota_usage_snapshot_free (changed);
+  quota_usage_snapshot_free (changed_status);
+  quota_usage_snapshot_free (stale);
   g_regex_unref (percent);
+  g_regex_unref (status);
+  g_regex_unref (result);
   g_free (changed_json);
+  g_free (changed_status_json);
+  g_free (stale_json);
   g_free (json);
+}
+
+static void
+test_settings_change_detection (void)
+{
+  const gchar *original = "{\"compact\":true,\"visibleProviders\":[\"codex\",\"claude\"],\"refreshIntervalSeconds\":300}";
+  const gchar *reformatted = "{ \"refreshIntervalSeconds\": 300, \"visibleProviders\": [\"codex\", \"claude\"], \"compact\": true }";
+  const gchar *different_mode = "{\"compact\":false,\"visibleProviders\":[\"codex\",\"claude\"],\"refreshIntervalSeconds\":300}";
+  const gchar *different_order = "{\"compact\":true,\"visibleProviders\":[\"claude\",\"codex\"],\"refreshIntervalSeconds\":300}";
+
+  g_assert_true (quota_panel_settings_equal (original, original));
+  g_assert_true (quota_panel_settings_equal (original, reformatted));
+  g_assert_false (quota_panel_settings_equal (original, different_mode));
+  g_assert_false (quota_panel_settings_equal (original, different_order));
+  g_assert_false (quota_panel_settings_equal (NULL, original));
+  g_assert_true (quota_panel_settings_equal (NULL, NULL));
 }
 
 static void
@@ -729,6 +761,7 @@ main (int argc, char **argv)
   g_test_add_func ("/quotabar/panel/model/stale-preserves-data", test_stale_snapshot_keeps_last_success_and_timestamp);
   g_test_add_func ("/quotabar/panel/model/rejects-invalid-percent", test_invalid_percent_is_rejected);
   g_test_add_func ("/quotabar/panel/model/equal-snapshots", test_equal_snapshots_do_not_require_panel_rebuild);
+  g_test_add_func ("/quotabar/panel/model/settings-change-detection", test_settings_change_detection);
   g_test_add_func ("/quotabar/panel/presentation/missing-is-not-zero", test_panel_projection_never_draws_missing_usage_as_zero);
   g_test_add_func ("/quotabar/panel/presentation/periods-and-colors", test_panel_projection_maps_periods_and_usage_colors);
   g_test_add_func ("/quotabar/panel/presentation/remaining-mode", test_panel_projection_can_show_remaining_without_changing_usage_color);

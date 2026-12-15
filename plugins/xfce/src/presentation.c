@@ -1,5 +1,29 @@
 #include "presentation.h"
 
+#include <json-glib/json-glib.h>
+
+gboolean
+quota_panel_settings_equal (const gchar *a, const gchar *b)
+{
+  JsonParser *left;
+  JsonParser *right;
+  gboolean equal;
+
+  if (g_strcmp0 (a, b) == 0)
+    return TRUE;
+  if (a == NULL || b == NULL)
+    return FALSE;
+
+  left = json_parser_new ();
+  right = json_parser_new ();
+  equal = json_parser_load_from_data (left, a, -1, NULL) &&
+          json_parser_load_from_data (right, b, -1, NULL) &&
+          json_node_equal (json_parser_get_root (left), json_parser_get_root (right));
+  g_object_unref (left);
+  g_object_unref (right);
+  return equal;
+}
+
 const gchar *
 quota_panel_provider_name (const gchar *provider)
 {

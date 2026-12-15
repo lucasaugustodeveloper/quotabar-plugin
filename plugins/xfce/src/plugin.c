@@ -455,8 +455,12 @@ refresh_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
     return;
   if (error != NULL)
     {
-      state->stale = state->snapshot != NULL;
-      render_snapshot (state);
+      gboolean stale = state->snapshot != NULL;
+      if (state->stale != stale)
+        {
+          state->stale = stale;
+          render_snapshot (state);
+        }
       return;
     }
   quota_ipc_client_request_snapshot (client, snapshot_received, state);
@@ -577,7 +581,7 @@ settings_saved (QuotaIpcClient *client, const gchar *settings_json,
       gtk_widget_show (message);
       return;
     }
-  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+  if (!quota_panel_settings_equal (state->settings_json, settings_json))
     {
       g_free (state->settings_json);
       state->settings_json = g_strdup (settings_json);
@@ -846,7 +850,7 @@ settings_received (QuotaIpcClient *client, const gchar *settings_json,
       gtk_widget_show (message);
       return;
     }
-  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+  if (!quota_panel_settings_equal (state->settings_json, settings_json))
     {
       g_free (state->settings_json);
       state->settings_json = g_strdup (settings_json);
@@ -863,7 +867,7 @@ settings_background_received (QuotaIpcClient *client, const gchar *settings_json
   (void) client;
   if (error != NULL || settings_json == NULL)
     return;
-  if (g_strcmp0 (state->settings_json, settings_json) != 0)
+  if (!quota_panel_settings_equal (state->settings_json, settings_json))
     {
       g_free (state->settings_json);
       state->settings_json = g_strdup (settings_json);

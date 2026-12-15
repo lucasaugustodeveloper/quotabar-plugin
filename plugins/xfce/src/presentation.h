@@ -26,6 +26,7 @@ void quota_panel_window_display_init_for_mode (QuotaPanelWindowDisplay *display,
 void quota_panel_window_display_clear (QuotaPanelWindowDisplay *display);
 gchar *quota_panel_provider_tooltip (const QuotaProviderUsage *provider,
                                      gboolean stale);
+gboolean quota_panel_settings_equal (const gchar *a, const gchar *b);
 
 G_END_DECLS
 
