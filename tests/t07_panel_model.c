@@ -487,6 +487,7 @@ test_ipc_cancel_suppresses_callback (void)
 
   g_assert_no_error (error);
   quota_ipc_client_request_snapshot (client, ipc_snapshot_received, &result);
+  quota_ipc_client_request_refresh (client, ipc_snapshot_received, &result);
   quota_ipc_client_cancel (client);
   g_timeout_add (50, quit_test_loop, result.loop);
   g_main_loop_run (result.loop);
@@ -545,6 +546,180 @@ test_ipc_client_recovers_after_daemon_returns (void)
   g_free (directory);
 }
 
+typedef struct
+{
+  GSocketListener *listener;
+  GCancellable *cancellable;
+  GMainLoop *loop;
+  QuotaIpcClient *client;
+  GMutex mutex;
+  GCond cond;
+  gboolean release_snapshot;
+  gboolean saw_refresh;
+  gboolean refresh_called;
+  gboolean refresh_succeeded;
+  gboolean timed_out;
+} QueuedRefreshTest;
+
+static void
+queued_snapshot_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
+                          const GError *error, gpointer user_data)
+{
+  (void) client;
+  (void) error;
+  (void) user_data;
+  quota_usage_snapshot_free (snapshot);
+}
+
+static void
+queued_refresh_received (QuotaIpcClient *client, QuotaUsageSnapshot *snapshot,
+                         const GError *error, gpointer user_data)
+{
+  QueuedRefreshTest *test = user_data;
+  (void) client;
+  quota_usage_snapshot_free (snapshot);
+  test->refresh_called = TRUE;
+  test->refresh_succeeded = error == NULL;
+  if (test->refresh_succeeded)
+    g_main_loop_quit (test->loop);
+}
+
+static gboolean
+click_refresh_while_snapshot_is_held (gpointer user_data)
+{
+  QueuedRefreshTest *test = user_data;
+  quota_ipc_client_request_refresh (test->client, queued_refresh_received, test);
+  g_mutex_lock (&test->mutex);
+  test->release_snapshot = TRUE;
+  g_cond_signal (&test->cond);
+  g_mutex_unlock (&test->mutex);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer
+serve_held_snapshot_then_refresh (gpointer user_data)
+{
+  QueuedRefreshTest *test = user_data;
+  GError *error = NULL;
+  GSocketConnection *connection = g_socket_listener_accept (test->listener, NULL,
+                                                              test->cancellable, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (connection);
+  GDataInputStream *input = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection)));
+  gchar *line = g_data_input_stream_read_line (input, NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (line);
+  JsonParser *parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, line, -1, &error));
+  g_assert_no_error (error);
+  JsonObject *request = json_node_get_object (json_parser_get_root (parser));
+  g_assert_cmpstr (json_object_get_string_member (request, "method"), ==, "get_snapshot");
+  gchar *id = g_strdup (json_object_get_string_member (request, "id"));
+
+  g_main_context_invoke (NULL, click_refresh_while_snapshot_is_held, test);
+  g_mutex_lock (&test->mutex);
+  while (!test->release_snapshot)
+    g_cond_wait (&test->cond, &test->mutex);
+  g_mutex_unlock (&test->mutex);
+
+  gchar *response = g_strdup_printf ("{\"version\":1,\"id\":\"%s\",\"result\":{\"providers\":[]}}\n", id);
+  gsize written = 0;
+  g_assert_true (g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
+                                            response, strlen (response), &written, NULL, &error));
+  g_assert_no_error (error);
+  g_free (response);
+  g_free (id);
+  g_free (line);
+  g_object_unref (parser);
+  g_object_unref (input);
+  g_object_unref (connection);
+
+  connection = g_socket_listener_accept (test->listener, NULL, test->cancellable, &error);
+  if (connection == NULL)
+    {
+      g_clear_error (&error);
+      return NULL;
+    }
+  input = g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (connection)));
+  line = g_data_input_stream_read_line (input, NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (line);
+  parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, line, -1, &error));
+  g_assert_no_error (error);
+  request = json_node_get_object (json_parser_get_root (parser));
+  test->saw_refresh = g_strcmp0 (json_object_get_string_member (request, "method"), "refresh") == 0;
+  id = g_strdup (json_object_get_string_member (request, "id"));
+  response = g_strdup_printf ("{\"version\":1,\"id\":\"%s\",\"result\":{}}\n", id);
+  g_assert_true (g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
+                                            response, strlen (response), &written, NULL, &error));
+  g_assert_no_error (error);
+  g_free (response);
+  g_free (id);
+  g_free (line);
+  g_object_unref (parser);
+  g_object_unref (input);
+  g_object_unref (connection);
+  return NULL;
+}
+
+static gboolean
+queued_refresh_timeout (gpointer user_data)
+{
+  QueuedRefreshTest *test = user_data;
+  test->timed_out = TRUE;
+  g_cancellable_cancel (test->cancellable);
+  g_main_loop_quit (test->loop);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+test_ipc_refresh_waits_for_automatic_snapshot (void)
+{
+  GError *error = NULL;
+  gchar *directory = g_dir_make_tmp ("quotabar-refresh-XXXXXX", &error);
+  gchar *socket_path = g_build_filename (directory, "daemon.sock", NULL);
+  GSocketAddress *address = g_unix_socket_address_new (socket_path);
+  QueuedRefreshTest test = { 0 };
+  g_assert_no_error (error);
+  test.listener = g_socket_listener_new ();
+  test.cancellable = g_cancellable_new ();
+  test.loop = g_main_loop_new (NULL, FALSE);
+  g_mutex_init (&test.mutex);
+  g_cond_init (&test.cond);
+  gboolean listening = g_socket_listener_add_address (test.listener, address, G_SOCKET_TYPE_STREAM,
+                                                       G_SOCKET_PROTOCOL_DEFAULT, NULL, NULL, &error);
+  if (!listening)
+    g_test_message ("Mock listener setup failed: %s", error == NULL ? "unknown error" : error->message);
+  g_assert_true (listening);
+  g_assert_no_error (error);
+  test.client = quota_ipc_client_new_for_socket (socket_path);
+  GThread *server = g_thread_new ("held-snapshot-daemon", serve_held_snapshot_then_refresh, &test);
+  quota_ipc_client_request_snapshot (test.client, queued_snapshot_received, &test);
+  guint timeout = g_timeout_add_seconds (7, queued_refresh_timeout, &test);
+  g_main_loop_run (test.loop);
+  if (!test.timed_out)
+    g_source_remove (timeout);
+  g_thread_join (server);
+  g_assert_false (test.timed_out);
+  g_assert_true (test.saw_refresh);
+  g_assert_true (test.refresh_called);
+  g_assert_true (test.refresh_succeeded);
+  quota_ipc_client_cancel (test.client);
+  g_object_unref (test.client);
+  g_cond_clear (&test.cond);
+  g_mutex_clear (&test.mutex);
+  g_main_loop_unref (test.loop);
+  g_object_unref (test.cancellable);
+  g_socket_listener_close (test.listener);
+  g_object_unref (test.listener);
+  g_object_unref (address);
+  g_remove (socket_path);
+  g_rmdir (directory);
+  g_free (socket_path);
+  g_free (directory);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -563,5 +738,6 @@ main (int argc, char **argv)
   g_test_add_func ("/quotabar/panel/ipc/settings-patch", test_ipc_settings_patch_is_async_and_decoded);
   g_test_add_func ("/quotabar/panel/ipc/cancel-suppresses-callback", test_ipc_cancel_suppresses_callback);
   g_test_add_func ("/quotabar/panel/ipc/reconnect-after-daemon-returns", test_ipc_client_recovers_after_daemon_returns);
+  g_test_add_func ("/quotabar/panel/ipc/refresh-waits-for-snapshot", test_ipc_refresh_waits_for_automatic_snapshot);
   return g_test_run ();
 }

@@ -34,6 +34,8 @@ struct _QuotaIpcClient
   gboolean in_flight;
   GCancellable *cancellable;
   QuotaIpcRequest *active_request;
+  QuotaIpcCallback queued_refresh_callback;
+  gpointer queued_refresh_user_data;
 };
 
 G_DEFINE_TYPE (QuotaIpcClient, quota_ipc_client, G_TYPE_OBJECT)
@@ -115,6 +117,14 @@ quota_ipc_request_finish (QuotaIpcRequest *request, QuotaUsageSnapshot *snapshot
     {
       client->active_request = NULL;
       client->in_flight = FALSE;
+      if (client->queued_refresh_callback != NULL)
+        {
+          QuotaIpcCallback callback = client->queued_refresh_callback;
+          gpointer user_data = client->queued_refresh_user_data;
+          client->queued_refresh_callback = NULL;
+          client->queued_refresh_user_data = NULL;
+          quota_ipc_client_start (client, "refresh", "{}", callback, NULL, user_data);
+        }
     }
   if (request->callback != NULL)
     request->callback (client, snapshot, error, request->user_data);
@@ -375,6 +385,17 @@ quota_ipc_client_request_refresh (QuotaIpcClient *client, QuotaIpcCallback callb
 {
   g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
   g_return_if_fail (callback != NULL);
+  if (client->in_flight)
+    {
+      if (client->active_request != NULL &&
+          g_strcmp0 (client->active_request->method, "refresh") != 0 &&
+          client->queued_refresh_callback == NULL)
+        {
+          client->queued_refresh_callback = callback;
+          client->queued_refresh_user_data = user_data;
+        }
+      return;
+    }
   quota_ipc_client_start (client, "refresh", "{}", callback, NULL, user_data);
 }
 
@@ -416,6 +437,8 @@ void
 quota_ipc_client_cancel (QuotaIpcClient *client)
 {
   g_return_if_fail (QUOTA_IS_IPC_CLIENT (client));
+  client->queued_refresh_callback = NULL;
+  client->queued_refresh_user_data = NULL;
   if (client->active_request != NULL)
     {
       client->active_request->callback = NULL;
