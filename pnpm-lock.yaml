@@ -27,7 +27,7 @@ importers:
         specifier: ^24.10.0
         version: 24.19.5
       '@types/react':
-        specifier: ^19.2.0
+        specifier: 19.3.4
         version: 19.3.4
       '@types/react-dom':
         specifier: ^19.2.0
