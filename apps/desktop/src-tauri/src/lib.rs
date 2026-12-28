@@ -146,9 +146,149 @@ mod local_ipc {
     }
 }
 
+#[cfg(windows)]
+mod windows_appbar {
+    use std::mem::size_of;
+
+    use tauri::{Manager, PhysicalPosition, PhysicalSize};
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::{
+            Shell::{
+                ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+                SHAppBarMessage,
+            },
+            WindowsAndMessaging::{
+                GetSystemMetrics, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
+                SWP_SHOWWINDOW, SetWindowPos,
+            },
+        },
+    };
+
+    const APPBAR_HEIGHT: i32 = 96;
+
+    struct AppBar {
+        hwnd: usize,
+    }
+
+    impl AppBar {
+        fn register(hwnd: usize) -> Result<(Self, APPBARDATA), &'static str> {
+            let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+            if width <= 0 || height <= APPBAR_HEIGHT {
+                return Err("Windows não informou dimensões válidas para o monitor principal");
+            }
+
+            let mut data = APPBARDATA {
+                cbSize: size_of::<APPBARDATA>() as u32,
+                hWnd: hwnd as HWND,
+                uCallbackMessage: 0x8000 + 0x51,
+                uEdge: ABE_BOTTOM as u32,
+                rc: windows_sys::Win32::Foundation::RECT {
+                    left: 0,
+                    top: height - APPBAR_HEIGHT,
+                    right: width,
+                    bottom: height,
+                },
+                lParam: 0,
+            };
+
+            if unsafe { SHAppBarMessage(ABM_NEW, &mut data) } == 0 {
+                return Err("Windows não registrou a appbar QuotaBar");
+            }
+
+            if unsafe { SHAppBarMessage(ABM_QUERYPOS, &mut data) } == 0 {
+                unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+                return Err("Windows não reservou espaço para a appbar QuotaBar");
+            }
+            data.rc.top = data.rc.bottom - APPBAR_HEIGHT;
+
+            if unsafe { SHAppBarMessage(ABM_SETPOS, &mut data) } == 0 {
+                unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+                return Err("Windows não posicionou a appbar QuotaBar");
+            }
+
+            let placed = unsafe {
+                SetWindowPos(
+                    hwnd as HWND,
+                    HWND_TOPMOST,
+                    data.rc.left,
+                    data.rc.top,
+                    data.rc.right - data.rc.left,
+                    data.rc.bottom - data.rc.top,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )
+            };
+            if placed == 0 {
+                unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+                return Err("Windows não mostrou a appbar QuotaBar");
+            }
+
+            Ok((Self { hwnd }, data))
+        }
+    }
+
+    impl Drop for AppBar {
+        fn drop(&mut self) {
+            let mut data = APPBARDATA {
+                cbSize: size_of::<APPBARDATA>() as u32,
+                hWnd: self.hwnd as HWND,
+                uCallbackMessage: 0,
+                uEdge: ABE_BOTTOM as u32,
+                rc: windows_sys::Win32::Foundation::RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                },
+                lParam: 0,
+            };
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data) };
+        }
+    }
+
+    pub fn setup(app: &mut tauri::App) {
+        if std::env::var_os("QUOTABAR_WINDOWS_APPBAR").as_deref() != Some(std::ffi::OsStr::new("1"))
+        {
+            return;
+        }
+
+        let Some(window) = app.get_webview_window("main") else {
+            eprintln!("QuotaBar appbar: janela principal ausente");
+            return;
+        };
+        let hwnd = match window.hwnd() {
+            Ok(hwnd) => hwnd.0 as usize,
+            Err(_) => {
+                eprintln!("QuotaBar appbar: não foi possível obter a janela nativa");
+                return;
+            }
+        };
+
+        match AppBar::register(hwnd) {
+            Ok((appbar, data)) => {
+                let _ = window.set_decorations(false);
+                let _ = window.set_always_on_top(true);
+                let _ = window.set_position(PhysicalPosition::new(data.rc.left, data.rc.top));
+                let _ = window.set_size(PhysicalSize::new(
+                    (data.rc.right - data.rc.left) as u32,
+                    (data.rc.bottom - data.rc.top) as u32,
+                ));
+                app.manage(appbar);
+            }
+            Err(message) => eprintln!("QuotaBar appbar: {message}"),
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(windows)]
+            windows_appbar::setup(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![local_ipc::ipc_request])
         .run(tauri::generate_context!())
         .expect("failed to run the QuotaBar desktop shell");
